@@ -1,7 +1,7 @@
 ---
 title: "The Perceptron: How a 1958 Machine Learned to Draw a Line"
 description: "Part 2 of the Deep Learning From Scratch series: dissecting Frank Rosenblatt's Perceptron—the math, the geometry, the convergence guarantee, a 30-line Python implementation, and the exact wall that broke it."
-date: 2026-12-06
+date: 2026-11-29
 tags: ["deep-learning", "machine-learning", "perceptron"]
 ---
 
@@ -220,3 +220,78 @@ Yet the Perceptron never truly died. Open PyTorch today and call `nn.Linear(in_f
 To turn this single line-drawer into deep learning, we only need to knock down those two walls: replace the jagged cliff with a **smooth, differentiable activation curve**, and wire multiple neurons together so **backpropagation** can flow blame through hidden layers.
 
 In **Part 3**, we do exactly that—building a **Multilayer Perceptron** from scratch, deriving backpropagation by hand, and watching two hidden neurons bend space to crack `XOR`.
+
+---
+
+## 6. Try It Yourself
+
+Edit the code below and click **[run]** to execute real Python + NumPy right in your browser. Switch between **AND**, **OR**, and **XOR**—or tweak `learning_rate` and `epochs` to watch the Perceptron converge or hit the XOR wall yourself.
+
+export const perceptronModuleCode = `import time
+import numpy as np
+
+
+class Perceptron:
+    def __init__(self, learning_rate: float = 0.5, epochs: int = 20, delay: float = 0.25):
+        self.lr = learning_rate
+        self.epochs = epochs
+        self.delay = delay
+        self.weights = None
+        self.bias = 0.0
+
+    def predict(self, x: np.ndarray) -> int:
+        z = np.dot(x, self.weights) + self.bias
+        return 1 if z >= 0 else 0
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> None:
+        self.weights = np.zeros(X.shape[1])
+        self.bias = 0.0
+
+        for epoch in range(1, self.epochs + 1):
+            errors = 0
+            for x_i, y_i in zip(X, y):
+                y_pred = self.predict(x_i)
+                error = y_i - y_pred
+                if error != 0:
+                    self.weights += self.lr * error * x_i
+                    self.bias += self.lr * error
+                    errors += 1
+
+            print(f"Epoch {epoch:2d} | errors: {errors} | w: {self.weights} | b: {self.bias}")
+            if errors == 0:
+                print("Converged.")
+                break
+            time.sleep(self.delay)`;
+
+export const makeMainCode = (gateName, target) => `import numpy as np
+from perceptron import Perceptron
+
+X = np.array([
+    [0, 0],
+    [0, 1],
+    [1, 0],
+    [1, 1],
+])
+y = np.array(${target})  # ${gateName}
+
+p = Perceptron(learning_rate=0.5, epochs=20, delay=0.25)
+p.fit(X, y)
+
+print("\\nPredictions:")
+for x_i, y_i in zip(X, y):
+    print(f"  {x_i.tolist()} -> {p.predict(x_i)} (target {y_i})")`;
+
+<PythonRunner
+  title="perceptron"
+  entrypoint="main.py"
+  packages={["numpy"]}
+  files={[
+    { name: "main.py", code: makeMainCode("AND", "[0, 0, 0, 1]") },
+    { name: "perceptron.py", code: perceptronModuleCode },
+  ]}
+  presets={[
+    { label: "AND", code: makeMainCode("AND", "[0, 0, 0, 1]") },
+    { label: "OR", code: makeMainCode("OR", "[0, 1, 1, 1]") },
+    { label: "XOR", code: makeMainCode("XOR", "[0, 1, 1, 0]") },
+  ]}
+/>
