@@ -1,0 +1,167 @@
+---
+interface Props {
+  totalMinutes: number;
+}
+
+const { totalMinutes } = Astro.props;
+const timeLabelWidthCh = `${totalMinutes} min left`.length;
+---
+
+<div
+  id="reading-progress"
+  data-total-minutes={totalMinutes}
+  class="sticky top-14 z-40 w-full border-b border-border/70 bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/70"
+  role="progressbar"
+  aria-label="Reading progress"
+  aria-valuemin="0"
+  aria-valuemax="100"
+  aria-valuenow="0"
+>
+  <div class="container max-w-5xl mx-auto px-4 sm:px-6 h-8 flex items-center gap-3 font-mono text-xs relative">
+    <span
+      id="reading-bar-probe"
+      class="invisible absolute pointer-events-none whitespace-pre"
+      aria-hidden="true"
+    >##########</span>
+
+    <div
+      id="reading-bar-track"
+      class="flex-1 min-w-0 flex items-center whitespace-pre overflow-hidden select-none"
+      aria-hidden="true"
+    >
+      <span class="text-muted-foreground">[</span><span id="reading-bar-fill" class="text-primary"></span><span id="reading-bar-head" class="text-terminal-command">&gt;</span><span id="reading-bar-rest" class="text-border"></span><span class="text-muted-foreground">]</span>
+    </div>
+
+    <div class="flex items-center gap-2 shrink-0 text-muted-foreground tabular-nums">
+      <span id="reading-percent" class="text-primary min-w-[4ch] text-right">0%</span>
+      <span aria-hidden="true">·</span>
+      <span
+        id="reading-time-left"
+        class="whitespace-nowrap text-right"
+        style={`min-width: ${timeLabelWidthCh}ch`}
+      >{totalMinutes} min left</span>
+    </div>
+  </div>
+</div>
+
+<script>
+  function initReadingProgress() {
+    const root = document.getElementById('reading-progress');
+    const track = document.getElementById('reading-bar-track');
+    const probe = document.getElementById('reading-bar-probe');
+    const fillEl = document.getElementById('reading-bar-fill');
+    const headEl = document.getElementById('reading-bar-head');
+    const restEl = document.getElementById('reading-bar-rest');
+    const percentEl = document.getElementById('reading-percent');
+    const timeLeftEl = document.getElementById('reading-time-left');
+
+    if (
+      !root ||
+      !track ||
+      !probe ||
+      !fillEl ||
+      !headEl ||
+      !restEl ||
+      !percentEl ||
+      !timeLeftEl ||
+      root.dataset.bound
+    ) {
+      return;
+    }
+    root.dataset.bound = '1';
+
+    const totalMinutes = Math.max(1, Number(root.dataset.totalMinutes) || 1);
+    let cols = 20;
+    let rafId: number | null = null;
+
+    function measureCols() {
+      const charWidth = probe!.getBoundingClientRect().width / 10;
+      if (!charWidth || !Number.isFinite(charWidth)) return;
+      const trackWidth = track!.clientWidth;
+      const usable = trackWidth - charWidth * 2 - 4;
+      cols = Math.max(8, Math.floor(usable / charWidth));
+    }
+
+    function computeProgress(): number {
+      const maxDocScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      if (maxDocScroll <= 0) return 1;
+
+      const prose = document.querySelector<HTMLElement>('.prose');
+      let targetEnd = maxDocScroll;
+      if (prose) {
+        const proseBottom = prose.getBoundingClientRect().bottom + window.scrollY;
+        const proseEnd = proseBottom - window.innerHeight;
+        if (proseEnd > 0) {
+          targetEnd = Math.min(maxDocScroll, proseEnd);
+        } else {
+          return 1;
+        }
+      }
+
+      return Math.min(1, Math.max(0, window.scrollY / targetEnd));
+    }
+
+    function render() {
+      rafId = null;
+      const progress = computeProgress();
+      const percent = Math.round(progress * 100);
+      const minutesLeft = progress >= 0.999 ? 0 : Math.ceil(totalMinutes * (1 - progress));
+
+      if (progress >= 0.999) {
+        fillEl!.textContent = '#'.repeat(cols);
+        headEl!.textContent = '';
+        restEl!.textContent = '';
+      } else {
+        const hashes = Math.min(cols - 1, Math.floor(progress * cols));
+        const remaining = Math.max(0, cols - 1 - hashes);
+        fillEl!.textContent = '#'.repeat(hashes);
+        headEl!.textContent = '>';
+        restEl!.textContent = '-'.repeat(remaining);
+      }
+
+      percentEl!.textContent = `${percent}%`;
+      timeLeftEl!.textContent = `${minutesLeft} min left`;
+      root!.setAttribute('aria-valuenow', String(percent));
+    }
+
+    function scheduleRender() {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(render);
+    }
+
+    const onResize = () => {
+      measureCols();
+      scheduleRender();
+    };
+
+    const resizeObserver = new ResizeObserver(onResize);
+    resizeObserver.observe(track);
+    const proseEl = document.querySelector<HTMLElement>('.prose');
+    if (proseEl) resizeObserver.observe(proseEl);
+
+    window.addEventListener('scroll', scheduleRender, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
+
+    measureCols();
+    render();
+
+    document.fonts?.ready.then(() => {
+      if (!document.contains(root)) return;
+      measureCols();
+      render();
+    });
+
+    document.addEventListener(
+      'astro:before-swap',
+      () => {
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        window.removeEventListener('scroll', scheduleRender);
+        window.removeEventListener('resize', onResize);
+        resizeObserver.disconnect();
+      },
+      { once: true },
+    );
+  }
+
+  document.addEventListener('astro:page-load', initReadingProgress);
+</script>

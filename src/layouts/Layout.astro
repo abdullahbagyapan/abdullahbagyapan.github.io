@@ -49,6 +49,7 @@ const Wrapper = article ? 'article' : 'section';
   ]}>
     <MatrixBackground />
     <Header currentPath={currentPath} />
+    <slot name="after-header" />
     <main class:list={["flex-1", isHome && "flex flex-col min-h-0 overflow-hidden"]}>
       {boxed ? (
         <Wrapper class="py-10 sm:py-16">

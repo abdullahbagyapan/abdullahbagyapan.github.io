@@ -166,6 +166,7 @@ h1, h2, h3, h4, h5, h6 {
 .prose :is(h1, h2, h3, h4, h5, h6) {
   font-family: var(--font-mono) !important;
   font-weight: 600;
+  scroll-margin-top: 6.5rem;
 }
 
 .prose :is(code, pre) {

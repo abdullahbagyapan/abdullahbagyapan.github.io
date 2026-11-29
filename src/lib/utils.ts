@@ -17,9 +17,13 @@ export function formatDate(date: Date, style: 'long' | 'short' | 'monthDay' = 'l
   });
 }
 
-export function getReadingTime(content: string, wordsPerMinute = 200): string {
+export function getReadingMinutes(content: string, wordsPerMinute = 200): number {
   const words = content.trim().split(/\s+/).filter(Boolean).length;
-  return `${Math.max(1, Math.ceil(words / wordsPerMinute))} min read`;
+  return Math.max(1, Math.ceil(words / wordsPerMinute));
+}
+
+export function getReadingTime(content: string, wordsPerMinute = 200): string {
+  return `${getReadingMinutes(content, wordsPerMinute)} min read`;
 }
 
 export function getUniqueTags(posts: { data: { tags: string[] } }[]): string[] {
