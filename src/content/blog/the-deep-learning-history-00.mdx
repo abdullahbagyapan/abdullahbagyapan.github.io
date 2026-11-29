@@ -1,0 +1,152 @@
+---
+title: "From Single Neurons to State Spaces: The 10 Architectures That Built Deep Learning"
+description: "Part 1 of the Deep Learning From Scratch series: how a 1950s math experiment survived two AI Winters and evolved across ten landmark architectures—from the Perceptron to Transformers, Diffusion, Sparse MoE, and Mamba."
+date: 2026-11-29
+tags: ["deep-learning", "machine-learning"]
+---
+
+*Welcome to Part 1 of our **Deep Learning From Scratch** series. Before we write a single line of PyTorch or derive a gradient, we need a map. Here is how a 1950s math experiment survived two funding freezes to reshape modern computing.*
+
+---
+
+If you started following AI in the last few years, it is easy to assume deep learning exploded out of nowhere. In reality, it is a 70-year relay race.
+
+Deep learning did not progress along a smooth, predictable curve. It moved in violent boom-and-bust cycles—periods of wild optimism, followed by **AI Winters** where funding evaporated and researchers had to disguise their work just to get grants, followed by sudden breakthroughs where decades-old mathematics finally collided with enough data and hardware to work.
+
+Every major architecture in this history was born for one reason: **the previous paradigm hit a wall.** First, networks couldn't bend decision boundaries. Then they couldn't see images or remember sentences. Then they couldn't grow deep without forgetting how to learn. Then they couldn't scale fast enough on GPUs.
+
+To understand where AI is today—and where we are going in the rest of this series—you need to understand ten architectures and the two winters that tested them.
+
+![How Deep Learning Branched: 1958 to Present — Architectural lineage across four paradigms and the two AI Winters](../../assets/blog/deep_learning_lineage_map.svg)
+
+---
+
+## Act I: Learning to Draw Lines — and the First Freeze
+
+### 1. The Perceptron (1958)
+
+Our story starts in a Cornell lab, where psychologist Frank Rosenblatt built the **Perceptron**—both as an algorithm and as a room-sized tangle of wires and potentiometers.
+
+The idea was breathtakingly simple: mimic a biological neuron. Take a handful of numerical inputs, multiply each by a weight (how important that input is), sum them up, and fire a `1` or a `0` if the total crosses a threshold. Crucially, if the Perceptron guessed wrong, it nudged its weights to do better next time. For the first time, a machine wasn't programmed with explicit rules; it *learned* a boundary directly from data.
+
+The catch? A single Perceptron can only draw a straight line. In 1969, Marvin Minsky and Seymour Papert published *Perceptrons*, proving single-layer networks could never solve simple non-linear problems like XOR (where two inputs must differ to output `1`).
+
+> ### The First AI Winter (1974–1980)
+>
+> Minsky and Papert’s critique wasn't the only blow. Earlier overpromises were catching up with the entire AI field: the 1966 **ALPAC report** declared machine translation a failure, and in 1973 the UK’s **Lighthill Report** concluded that AI research had failed to deliver its promised grand impact. Within a year, both the British government and the U.S. agency **DARPA** slashed academic AI funding. Neural network research was hit hardest—many labs abandoned connectionism entirely for over a decade.
+
+### 2. MLP with Backpropagation (1986)
+
+Researchers already knew how to beat the straight-line limit: stack multiple layers of neurons into a **Multi-Layer Perceptron (MLP)** with non-linear activation functions in between. The missing piece was *credit assignment*: when a multi-layered network made a mistake at the final output, how did you know which neuron buried three layers deep was to blame?
+
+In 1986, David Rumelhart, Geoffrey Hinton, and Ronald Williams popularized **backpropagation**—applying the calculus chain rule backward from the final error to every weight in the network. Backpropagation turned neural networks from a theoretical dead end into an engine that could automatically learn hidden internal features. Nearly forty years later, it is still the heartbeat of every frontier model on Earth.
+
+---
+
+## Act II: The Second Freeze — and Quiet Breakthroughs
+
+Just as backpropagation revived neural networks in academic labs, the broader commercial AI industry hit a second brick wall.
+
+> ### The Second AI Winter (1987–1993) — and the Neural Net Chill
+>
+> During the 1980s, corporations poured over a billion dollars into rule-based **expert systems** and specialized **LISP machines** built specifically to run them. In 1987, cheaper general-purpose workstations from Sun, Apple, and IBM wiped out the half-billion-dollar LISP hardware market almost overnight. Meanwhile, expert systems proved brittle, expensive to maintain, and impossible to scale. Corporate investment dried up, the U.S. Strategic Computing Initiative cut AI spending in 1988, and researchers rebranded their work under safer labels like "pattern recognition".
+>
+> For neural networks, the chill lasted even longer—well into the 2000s. Deep networks were still plagued by **vanishing gradients** (formalized in 1991), and on the small datasets of the 1990s, clean mathematical models like **Support Vector Machines (SVMs)** routinely beat them. Yet in that quiet era, a stubborn handful of researchers solved the two hardest structural problems in machine learning: space and time.
+
+### 3. LeNet-5 / CNN (1989–1998)
+
+An MLP treats every input as an independent number in a flat list. Feed an image into an MLP, and the number of weights explodes—and shifting a handwritten "7" two pixels to the left makes it look like a completely different object.
+
+Yann LeCun solved this with **Convolutional Neural Networks (CNNs)**, culminating in **LeNet-5**. Instead of connecting every pixel to every neuron, a CNN slides small, shared filters (kernels) across the image. Early layers learn edges; middle layers combine edges into shapes; deeper layers recognize digits. By the late 1990s, LeNet-5 was quietly reading millions of handwritten bank checks—proving deep learning worked in production even when academia had moved on.
+
+### 4. LSTM (1997)
+
+While CNNs gave neural networks eyes, **Recurrent Neural Networks (RNNs)** tried to give them memory by looping a network's output back into itself step by step. In practice, basic RNNs suffered from severe amnesia: as gradients flowed backward across long sequences, they shrank exponentially toward zero or exploded out of control.
+
+Sepp Hochreiter and Jürgen Schmidhuber engineered a breakthrough workaround: **Long Short-Term Memory (LSTM)**. They built a dedicated "memory cell" running through time like a conveyor belt, guarded by three learned gates (forget, input, and output). The network could now explicitly choose what to keep in long-term memory and what to erase. For nearly two decades, LSTMs powered everything from machine translation to smartphone speech recognition.
+
+---
+
+## Act III: The GPU Ignition
+
+By 2000, the core algorithms were already sitting in academic papers. Two ingredients were still missing to end the neural network chill: massive labeled datasets (like **ImageNet**) and raw parallel compute.
+
+### 5. AlexNet (2012)
+
+In 2012, Alex Krizhevsky, Ilya Sutskever, and Geoffrey Hinton entered the ImageNet challenge—1.2 million images across 1,000 object categories. Their model, **AlexNet**, didn't just win; it shattered the benchmark, slashing top-5 error from 26% down to 15%.
+
+AlexNet wasn't a total reinvention of LeNet-5. It was a masterclass in scale and engineering: replacing slow sigmoid activations with **ReLU**, adding **Dropout** to prevent memorization, and—most importantly—training on two consumer NVIDIA gaming GPUs. Overnight, computer vision abandoned hand-crafted features, and the modern deep learning boom began.
+
+### 6. GANs (2014)
+
+Until 2014, deep learning's biggest wins were *discriminative*: look at an image and classify what is in it. Generating brand-new, realistic data from scratch remained blurry and unconvincing.
+
+Ian Goodfellow flipped the script with **Generative Adversarial Networks (GANs)**. He pitted two neural networks against each other in a zero-sum game: a **Generator** forging realistic images from random noise, and a **Discriminator** trying to spot the fakes. As the detective got sharper, the counterfeiter had to improve. Suddenly, neural networks weren't just recognizing the world—they were imagining photorealistic faces that never existed.
+
+### 7. ResNet (2015)
+
+After AlexNet, everyone assumed the recipe for better AI was simple: stack more layers. Strangely, once networks pushed past 20 layers, accuracy didn't just plateau—it degraded, even on the training data, because signals and gradients broke down over deep paths.
+
+Kaiming He and his team at Microsoft Research solved this with one of the cleanest equations in machine learning:
+
+$$
+y = F(x) + x
+$$
+
+With **ResNet (Residual Networks)**, layers no longer had to learn a complete transformation from scratch—they only had to learn the *residual* adjustment to add onto the input. Those "+ $x$" **skip connections** created unimpeded express highways for gradients. Networks immediately jumped from 20 layers to 152 layers—and eventually thousands—without collapsing.
+
+---
+
+## Act IV: Attention Takes Over
+
+### 8. The Transformer (2017)
+
+By 2017, GPUs were getting absurdly fast, yet language models were stuck in traffic. Because LSTMs read words one by one, you couldn't process word #50 until you finished word #49. Training couldn't be parallelized across a sequence.
+
+Then came the Google paper *"Attention Is All You Need."* The **Transformer** threw out recurrence completely and replaced it with **Self-Attention**—letting every word in a sequence look at every other word simultaneously and weigh how much each matters.
+
+Because every token could be processed in parallel, Transformers devoured GPU clusters and unlocked empirical scaling laws. They didn't just conquer language (spawning **BERT** and the **GPT** family); they jumped to images (**Vision Transformers**), audio, and protein folding, becoming deep learning's universal backbone.
+
+### 9. Diffusion Models / DDPM (2020)
+
+Even as Transformers dominated text, GANs remained notoriously fragile to train—if the generator or discriminator overpowered the other, training crashed or collapsed into generating identical outputs.
+
+**Denoising Diffusion Probabilistic Models (DDPM)** offered a far calmer approach. Take a clean image and gradually bury it in static noise over hundreds of steps until nothing remains. Then train a neural network to reverse that process, one tiny denoising step at a time. Although slower to sample than GANs, Diffusion models trained reliably and captured rich diversity—powering the wave of modern image and video generators.
+
+---
+
+## Act V: Breaking the Scaling Wall
+
+### 10. Sparse MoE & Mamba / SSMs (2023–2024)
+
+Transformers made modern AI possible, but they carry two massive engineering taxes as models grow huge and contexts stretch to hundreds of thousands of tokens:
+
+1. **Dense Compute Tax:** In a standard Transformer, every single parameter activates for every single token—whether the model is solving quantum mechanics or predicting the word "the."
+2. **Quadratic Attention Tax:** Because every token attends to every other token, doubling the context length quadruples attention compute ($O(N^2)$) and balloons KV-cache memory.
+
+Two architectural shifts stepped up to break both ceilings:
+
+* **Sparse Mixture-of-Experts (MoE):** Instead of one giant monolithic network, an MoE splits its feedforward layers into specialized "experts" and uses a lightweight router to activate only a small fraction (e.g., 2 out of 16) per token—delivering massive capacity at a fraction of the compute cost.
+* **Mamba & State Space Models (SSMs):** Mamba challenged attention by returning to the spirit of recurrence—compressing context into a fixed-size state—but upgraded with **input-dependent selection** and hardware-aware parallel scans. That achieves linear-time ($O(N)$) sequence scaling, paving the way for modern hybrid backbones that pair linear state spaces with full attention.
+
+---
+
+## Architectural Evolution at a Glance
+
+| Era | Dominant Family | Bottleneck Solved | Remaining Limitation |
+| --- | --- | --- | --- |
+| **1958–1973** | Perceptron | Automated linear weight learning directly from data | Cannot represent non-linear boundaries (e.g., XOR); triggered skepticism leading into the First AI Winter |
+| **1974–1985** | *First AI Winter* & Symbolic AI | Symbolic rules sidestepped early neural limits in narrow domains | Brittle hand-coded logic; severe government funding cuts stalled neural research |
+| **1986** | MLP + Backpropagation | Multi-layer credit assignment via chain-rule gradients; solved non-linearity | Parameter explosion on spatial data; vanishing gradients in deep stacks |
+| **1987–2005** | *Second AI Winter* $\rightarrow$ LeNet-5 (CNN), LSTM, & SVMs | Spatial weight sharing (CNNs) and gated long-term memory (LSTMs) solved 2D structure and recurrent amnesia | Small datasets and slow CPUs left neural nets trailing SVMs until GPUs arrived |
+| **2012–2016** | AlexNet, GANs, & ResNet | GPU-scale vision (ReLU/Dropout), adversarial generation (GANs), and ultra-deep gradient flow via skip connections (ResNet) | GAN training instability; CNNs lacked native sequence flexibility; RNNs remained sequential |
+| **2017–2022** | Transformer & Diffusion (DDPM) | Full parallel training and global context via self-attention; stable, high-diversity generation via iterative denoising | $O(N^2)$ attention cost, growing KV-cache memory, dense per-token FLOPs, and multi-step sampling latency |
+| **2023–2024** | Sparse MoE & Mamba / SSMs | Decoupled parameter capacity from FLOPs (MoE) and achieved $O(N)$ linear sequence scaling (SSMs) | Routing load-balancing complexity (MoE) and exact long-range recall trade-offs vs. full attention (pure SSMs) |
+
+---
+
+## What Comes Next in This Series
+
+Zoom out across these seventy years—winters and all—and a clear pattern emerges. Deep learning isn't magic. It is a layered history of remarkably clean solutions to concrete bottlenecks: **backprop** solved credit assignment, **CNNs and LSTMs** encoded structure, **ResNets** unlocked depth, **Transformers** unlocked parallelism, and **MoE and SSMs** unlocked scale without breaking the hardware budget.
+
+In **Part 2**, we close the history books and open the hood. We will build a Perceptron and a Multi-Layer Perceptron from scratch in Python and NumPy—so you can watch backpropagation adjust weights with your own eyes.
