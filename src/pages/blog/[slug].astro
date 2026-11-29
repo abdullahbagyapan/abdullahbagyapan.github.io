@@ -4,6 +4,7 @@ import TableOfContents from '../../components/TableOfContents.astro';
 import CopyCode from '../../components/CopyCode.astro';
 import ImageZoom from '../../components/ImageZoom.astro';
 import ReadingProgress from '../../components/ReadingProgress.astro';
+import PythonRunner from '../../components/PythonRunner.astro';
 import PostNavigation from '../../components/PostNavigation.astro';
 import Breadcrumbs from '../../components/Breadcrumbs.astro';
 import { render } from 'astro:content';
@@ -66,7 +67,7 @@ const readingMinutes = getReadingMinutes(post.body || '');
   {headings.length > 2 && <TableOfContents headings={headings} />}
 
   <div class="prose prose-lg prose-pre:bg-card prose-pre:border prose-pre:border-border max-w-none">
-    <Content />
+    <Content components={{ PythonRunner }} />
   </div>
 
   <PostNavigation

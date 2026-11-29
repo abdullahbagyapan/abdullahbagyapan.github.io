@@ -1,0 +1,854 @@
+---
+import { highlightPython } from '../lib/highlight-python';
+
+export interface CodeFile {
+  name: string;
+  code: string;
+}
+
+export interface Preset {
+  label: string;
+  code?: string;
+  files?: CodeFile[];
+}
+
+interface Props {
+  title?: string;
+  entrypoint?: string;
+  code?: string;
+  files?: CodeFile[];
+  packages?: string[];
+  presets?: Preset[];
+  timeoutMs?: number;
+  class?: string;
+}
+
+const {
+  title = 'playground.py',
+  entrypoint,
+  code,
+  files = [],
+  packages = ['numpy'],
+  presets = [],
+  timeoutMs = 30_000,
+  class: className = 'my-8',
+} = Astro.props;
+
+const normalizedPresets = presets.map((preset) => ({
+  label: preset.label,
+  ...(preset.code !== undefined ? { code: preset.code.trim() } : {}),
+  ...(preset.files
+    ? {
+        files: preset.files.map((file) => ({
+          name: file.name,
+          code: file.code.trim(),
+        })),
+      }
+    : {}),
+}));
+
+const initialFiles: CodeFile[] =
+  files.length > 0
+    ? files.map((file) => ({ name: file.name, code: file.code.trim() }))
+    : normalizedPresets[0]?.files && normalizedPresets[0].files.length > 0
+      ? normalizedPresets[0].files
+      : [
+          {
+            name: entrypoint || title,
+            code: (code ?? normalizedPresets[0]?.code ?? '').trim(),
+          },
+        ];
+
+const resolvedEntrypoint =
+  entrypoint && initialFiles.some((file) => file.name === entrypoint)
+    ? entrypoint
+    : initialFiles[0].name;
+
+const activeFile = initialFiles[0];
+const initialLineNumbers = activeFile.code
+  .split('\n')
+  .map((_, i) => i + 1)
+  .join('\n');
+const initialHighlighted = highlightPython(activeFile.code);
+const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
+---
+
+<div
+  class:list={['terminal-window not-prose', className]}
+  data-python-runner
+  data-packages={JSON.stringify(packages)}
+  data-entrypoint={resolvedEntrypoint}
+  data-timeout-ms={String(timeoutMs)}
+>
+  <script type="application/json" data-py-files set:html={safeJson(initialFiles)} />
+  {normalizedPresets.length > 0 && (
+    <script type="application/json" data-py-presets set:html={safeJson(normalizedPresets)} />
+  )}
+
+  <div class="terminal-titlebar justify-between flex-wrap gap-2">
+    <div class="flex items-center gap-2 min-w-0">
+      <div class="terminal-buttons shrink-0">
+        <span class="terminal-button terminal-button-red"></span>
+        <span class="terminal-button terminal-button-yellow"></span>
+        <span class="terminal-button terminal-button-green"></span>
+      </div>
+      <span class="text-xs sm:text-sm text-muted-foreground font-mono truncate">{title}</span>
+      <span class="hidden sm:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded bg-background/60 text-muted-foreground border border-border/80">
+        pyodide
+      </span>
+    </div>
+
+    <div class="flex items-center flex-wrap gap-1.5 font-mono text-xs">
+      {normalizedPresets.length > 0 && (
+        <div class="flex items-center gap-1 mr-1" role="group" aria-label="Code presets">
+          {normalizedPresets.map((preset, idx) => (
+            <button
+              type="button"
+              data-py-preset={idx}
+              class:list={[
+                'px-2 py-1 rounded border transition-colors cursor-pointer',
+                idx === 0
+                  ? 'border-primary/50 bg-primary/15 text-primary'
+                  : 'border-border bg-background/40 text-muted-foreground hover:text-primary hover:border-primary/40',
+              ]}
+            >
+              [{preset.label}]
+            </button>
+          ))}
+        </div>
+      )}
+
+      <button
+        type="button"
+        data-py-reset
+        class="px-2 py-1 rounded border border-border bg-background/40 text-muted-foreground hover:text-foreground hover:border-muted-foreground/60 transition-colors cursor-pointer"
+        aria-label="Reset files"
+      >
+        [reset]
+      </button>
+
+      <button
+        type="button"
+        data-py-stop
+        class="hidden px-2 py-1 rounded border border-destructive/50 bg-destructive/15 text-destructive hover:bg-destructive/25 transition-colors cursor-pointer"
+        aria-label="Stop execution"
+      >
+        [stop]
+      </button>
+
+      <button
+        type="button"
+        data-py-run
+        class="px-2.5 py-1 rounded border border-primary/50 bg-primary/15 text-primary hover:bg-primary/25 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer font-semibold"
+        aria-label="Run Python code"
+      >
+        [run]
+      </button>
+    </div>
+  </div>
+
+  <div
+    data-py-tabs
+    role="tablist"
+    aria-label="Workspace files"
+    class="flex items-stretch overflow-x-auto bg-background/45 border-b border-border font-mono text-xs select-none"
+  >
+    {initialFiles.map((file, idx) => {
+      const isActive = idx === 0;
+      return (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={isActive ? 'true' : 'false'}
+          data-py-tab={file.name}
+          class:list={[
+            'group flex items-center gap-2 px-3.5 py-2 border-r border-border/70 border-t-2 whitespace-nowrap transition-colors cursor-pointer shrink-0',
+            isActive
+              ? 'border-t-primary bg-background/70 text-foreground'
+              : 'border-t-transparent bg-transparent text-muted-foreground hover:text-foreground hover:bg-background/35',
+          ]}
+        >
+          <span
+            class:list={[
+              'text-[10px] font-semibold',
+              file.name.endsWith('.py') ? 'text-[#89b4fa]' : 'text-muted-foreground',
+            ]}
+            aria-hidden="true"
+          >
+            {file.name.endsWith('.py') ? 'py' : '•'}
+          </span>
+          <span>{file.name}</span>
+          <span
+            data-py-dirty={file.name}
+            class="hidden w-1.5 h-1.5 rounded-full bg-terminal-command"
+            title="Modified"
+            aria-hidden="true"
+          ></span>
+        </button>
+      );
+    })}
+  </div>
+
+  <div class="relative flex bg-background/70 font-mono text-xs sm:text-sm leading-6">
+    <div
+      data-py-gutter
+      aria-hidden="true"
+      class="select-none text-right text-muted-foreground/45 min-w-[3rem] border-r border-border/50 bg-background/40 overflow-hidden shrink-0 tabular-nums leading-6"
+    >
+      <div data-py-gutter-inner class="whitespace-pre px-3 py-3">{initialLineNumbers}</div>
+    </div>
+
+    <div class="relative flex-1 min-w-0 overflow-hidden">
+      <div
+        data-py-highlight
+        aria-hidden="true"
+        class="py-code-layer pointer-events-none absolute inset-0 overflow-hidden whitespace-pre text-foreground leading-6"
+      >
+        <div
+          data-py-highlight-inner
+          class="w-max min-w-full px-3 sm:px-4 py-3 will-change-transform"
+          set:html={initialHighlighted}
+        />
+      </div>
+      <textarea
+        data-py-editor
+        wrap="off"
+        spellcheck="false"
+        autocomplete="off"
+        autocapitalize="off"
+        aria-label={`Python code editor for ${activeFile.name}`}
+        class="py-code-layer py-editor-input relative z-10 block w-full bg-transparent px-3 sm:px-4 py-3 outline-none resize-none whitespace-pre overflow-auto leading-6"
+      >{activeFile.code}</textarea>
+    </div>
+  </div>
+
+  <div class="border-t border-border bg-background/85 font-mono">
+    <div class="flex items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-border/50 text-xs">
+      <div class="flex items-center gap-2 min-w-0 truncate">
+        <span class="terminal-prompt shrink-0">$</span>
+        <span class="terminal-command truncate">python3 {resolvedEntrypoint}</span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <span data-py-status class="text-muted-foreground">idle</span>
+        <button
+          type="button"
+          data-py-clear
+          class="hidden text-muted-foreground hover:text-primary transition-colors cursor-pointer"
+          aria-label="Clear output"
+        >
+          [clear]
+        </button>
+      </div>
+    </div>
+
+    <div
+      data-py-output
+      role="log"
+      aria-live="polite"
+      class="px-3 sm:px-4 py-3 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words max-h-72 overflow-y-auto text-muted-foreground"
+    >Click [run] to execute Python + NumPy right in your browser.</div>
+  </div>
+</div>
+
+<style is:global>
+  .py-code-layer {
+    font-family: var(--font-mono);
+    font-variant-ligatures: none;
+    tab-size: 4;
+    -moz-tab-size: 4;
+  }
+
+  .py-editor-input {
+    color: transparent;
+    caret-color: var(--color-primary);
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .py-editor-input::-webkit-scrollbar {
+    display: none;
+  }
+
+  .py-editor-input::selection {
+    background-color: color-mix(in srgb, var(--color-primary) 25%, transparent);
+    color: transparent;
+  }
+
+  /* Catppuccin Mocha syntax palette */
+  .py-comment { color: #6c7086; font-style: italic; }
+  .py-string { color: #a6e3a1; }
+  .py-keyword { color: #cba6f7; }
+  .py-constant { color: #fab387; }
+  .py-number { color: #fab387; }
+  .py-self { color: #f38ba8; }
+  .py-builtin { color: #89dceb; }
+  .py-class { color: #f9e2af; }
+  .py-func { color: #89b4fa; }
+  .py-decorator { color: #f9e2af; }
+  .py-op { color: #89dceb; }
+</style>
+
+<script>
+  import { highlightPython } from '../lib/highlight-python';
+
+  interface CodeFile {
+    name: string;
+    code: string;
+  }
+
+  interface Preset {
+    label: string;
+    code?: string;
+    files?: CodeFile[];
+  }
+
+  interface ActiveRun {
+    id: number;
+    timeoutMs: number;
+    timerId: number | null;
+    onStatus: (message: string) => void;
+    onRunning: () => void;
+    onStdout: (text: string) => void;
+    onStderr: (text: string) => void;
+    onDone: (elapsedMs: number) => void;
+    onError: (message: string) => void;
+    onInterrupt: () => void;
+    onTimeout: () => void;
+  }
+
+  interface RunnerRuntime {
+    worker: Worker | null;
+    nextId: number;
+    activeRun: ActiveRun | null;
+  }
+
+  function clearRunTimer(run: ActiveRun | null) {
+    if (run && run.timerId !== null) {
+      window.clearTimeout(run.timerId);
+      run.timerId = null;
+    }
+  }
+
+  function getRuntime(): RunnerRuntime {
+    const win = window as unknown as { __pyodideRuntime?: RunnerRuntime };
+    if (!win.__pyodideRuntime) {
+      win.__pyodideRuntime = {
+        worker: null,
+        nextId: 1,
+        activeRun: null,
+      };
+    }
+    return win.__pyodideRuntime;
+  }
+
+  function ensureWorker(runtime: RunnerRuntime): Worker {
+    if (runtime.worker) return runtime.worker;
+
+    const worker = new Worker('/workers/pyodide-worker.js', { type: 'module' });
+    worker.onmessage = (event: MessageEvent) => {
+      const msg = event.data;
+      const run = runtime.activeRun;
+      if (!run || !msg || msg.id !== run.id) return;
+
+      if (msg.type === 'status') {
+        run.onStatus(msg.message);
+      } else if (msg.type === 'running') {
+        clearRunTimer(run);
+        if (run.timeoutMs > 0) {
+          run.timerId = window.setTimeout(() => {
+            if (runtime.activeRun?.id === run.id) {
+              terminateActiveRun(runtime, 'timeout');
+            }
+          }, run.timeoutMs);
+        }
+        run.onRunning();
+      } else if (msg.type === 'stdout') {
+        run.onStdout(msg.text);
+      } else if (msg.type === 'stderr') {
+        run.onStderr(msg.text);
+      } else if (msg.type === 'done') {
+        clearRunTimer(run);
+        runtime.activeRun = null;
+        run.onDone(msg.elapsedMs);
+      } else if (msg.type === 'error') {
+        clearRunTimer(run);
+        runtime.activeRun = null;
+        run.onError(msg.message);
+      }
+    };
+
+    worker.onerror = (err: ErrorEvent) => {
+      const run = runtime.activeRun;
+      clearRunTimer(run);
+      runtime.activeRun = null;
+      worker.terminate();
+      runtime.worker = null;
+      run?.onError(err.message || 'Python worker failed to initialize.');
+    };
+
+    runtime.worker = worker;
+    return worker;
+  }
+
+  function terminateActiveRun(runtime: RunnerRuntime, reason: 'interrupt' | 'timeout' = 'interrupt') {
+    const run = runtime.activeRun;
+    clearRunTimer(run);
+    runtime.activeRun = null;
+    if (runtime.worker) {
+      runtime.worker.terminate();
+      runtime.worker = null;
+    }
+    if (reason === 'timeout') run?.onTimeout();
+    else run?.onInterrupt();
+  }
+
+  function initPythonRunners() {
+    const runtime = getRuntime();
+
+    document.querySelectorAll<HTMLElement>('[data-python-runner]').forEach((root) => {
+      if (root.dataset.bound) return;
+      root.dataset.bound = '1';
+
+      const editor = root.querySelector<HTMLTextAreaElement>('[data-py-editor]');
+      const highlight = root.querySelector<HTMLElement>('[data-py-highlight]');
+      const highlightInner = root.querySelector<HTMLElement>('[data-py-highlight-inner]');
+      const gutter = root.querySelector<HTMLElement>('[data-py-gutter]');
+      const gutterInner = root.querySelector<HTMLElement>('[data-py-gutter-inner]');
+      const output = root.querySelector<HTMLElement>('[data-py-output]');
+      const status = root.querySelector<HTMLElement>('[data-py-status]');
+      const runBtn = root.querySelector<HTMLButtonElement>('[data-py-run]');
+      const stopBtn = root.querySelector<HTMLButtonElement>('[data-py-stop]');
+      const resetBtn = root.querySelector<HTMLButtonElement>('[data-py-reset]');
+      const clearBtn = root.querySelector<HTMLButtonElement>('[data-py-clear]');
+      const filesScript = root.querySelector<HTMLScriptElement>('[data-py-files]');
+      const presetsScript = root.querySelector<HTMLScriptElement>('[data-py-presets]');
+
+      if (
+        !editor ||
+        !highlight ||
+        !highlightInner ||
+        !gutter ||
+        !gutterInner ||
+        !output ||
+        !status ||
+        !runBtn ||
+        !stopBtn ||
+        !resetBtn ||
+        !clearBtn ||
+        !filesScript
+      ) {
+        return;
+      }
+
+      const initialFiles: CodeFile[] = JSON.parse(filesScript.textContent || '[]');
+      const presets: Preset[] = presetsScript ? JSON.parse(presetsScript.textContent || '[]') : [];
+      const packages: string[] = JSON.parse(root.dataset.packages || '["numpy"]');
+      const entrypoint = root.dataset.entrypoint || initialFiles[0]?.name || 'main.py';
+      const timeoutMs = Math.max(1000, Number(root.dataset.timeoutMs) || 30_000);
+      const timeoutSeconds = Math.round(timeoutMs / 1000);
+
+      const fileOrder = initialFiles.map((f) => f.name);
+      const baselineFiles = new Map<string, string>(initialFiles.map((f) => [f.name, f.code]));
+      const currentFiles = new Map<string, string>(initialFiles.map((f) => [f.name, f.code]));
+      const scrollMemory = new Map<string, { top: number; left: number }>();
+
+      let activeFile = fileOrder[0] || entrypoint;
+      let hasOutput = false;
+      let myRunId: number | null = null;
+
+      function syncScroll() {
+        const top = editor!.scrollTop;
+        const left = editor!.scrollLeft;
+        gutterInner!.style.transform = `translate3d(0, ${-top}px, 0)`;
+        highlightInner!.style.transform = `translate3d(${-left}px, ${-top}px, 0)`;
+      }
+
+      function updateDirtyIndicator(name: string) {
+        const dot = root.querySelector<HTMLElement>(`[data-py-dirty="${CSS.escape(name)}"]`);
+        if (!dot) return;
+        const dirty = currentFiles.get(name) !== baselineFiles.get(name);
+        dot.classList.toggle('hidden', !dirty);
+      }
+
+      function syncEditorLayout() {
+        const value = editor!.value;
+        currentFiles.set(activeFile, value);
+        updateDirtyIndicator(activeFile);
+
+        const lines = value.split('\n').length;
+        const nums: string[] = [];
+        for (let i = 1; i <= lines; i++) nums.push(String(i));
+        gutterInner!.textContent = nums.join('\n');
+        highlightInner!.innerHTML = highlightPython(value);
+
+        const heightPx = Math.min(Math.max(lines * 24 + 24, 168), 456);
+        editor!.style.height = `${heightPx}px`;
+        gutter!.style.height = `${heightPx}px`;
+        syncScroll();
+      }
+
+      function switchToFile(name: string) {
+        if (!currentFiles.has(name)) return;
+
+        currentFiles.set(activeFile, editor!.value);
+        scrollMemory.set(activeFile, { top: editor!.scrollTop, left: editor!.scrollLeft });
+        updateDirtyIndicator(activeFile);
+
+        activeFile = name;
+        editor!.value = currentFiles.get(name) ?? '';
+        editor!.setAttribute('aria-label', `Python code editor for ${name}`);
+
+        root.querySelectorAll<HTMLButtonElement>('[data-py-tab]').forEach((tab) => {
+          const isSelected = tab.dataset.pyTab === name;
+          tab.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+          tab.classList.toggle('border-t-primary', isSelected);
+          tab.classList.toggle('bg-background/70', isSelected);
+          tab.classList.toggle('text-foreground', isSelected);
+          tab.classList.toggle('border-t-transparent', !isSelected);
+          tab.classList.toggle('bg-transparent', !isSelected);
+          tab.classList.toggle('text-muted-foreground', !isSelected);
+        });
+
+        syncEditorLayout();
+        const saved = scrollMemory.get(name);
+        editor!.scrollTop = saved?.top ?? 0;
+        editor!.scrollLeft = saved?.left ?? 0;
+        syncScroll();
+      }
+
+      function setStatus(text: string, tone: 'muted' | 'primary' | 'warn' | 'error' = 'muted') {
+        status!.textContent = text;
+        status!.classList.remove('text-muted-foreground', 'text-primary', 'text-terminal-command', 'text-destructive');
+        if (tone === 'primary') status!.classList.add('text-primary');
+        else if (tone === 'warn') status!.classList.add('text-terminal-command');
+        else if (tone === 'error') status!.classList.add('text-destructive');
+        else status!.classList.add('text-muted-foreground');
+      }
+
+      function setRunningUI(running: boolean) {
+        runBtn!.disabled = running;
+        runBtn!.textContent = running ? '[running...]' : '[run]';
+        stopBtn!.classList.toggle('hidden', !running);
+      }
+
+      function clearOutput(placeholder = '') {
+        hasOutput = false;
+        output!.innerHTML = '';
+        if (placeholder) {
+          output!.textContent = placeholder;
+          output!.classList.add('text-muted-foreground');
+          output!.classList.remove('text-foreground');
+        }
+        clearBtn!.classList.add('hidden');
+      }
+
+      function appendOutput(text: string, stream: 'stdout' | 'stderr' | 'warn' = 'stdout') {
+        if (!hasOutput) {
+          output!.innerHTML = '';
+          output!.classList.remove('text-muted-foreground');
+          output!.classList.add('text-foreground');
+          hasOutput = true;
+          clearBtn!.classList.remove('hidden');
+        }
+        const span = document.createElement('span');
+        if (stream === 'stderr') span.className = 'text-destructive';
+        else if (stream === 'warn') span.className = 'text-terminal-command';
+        span.textContent = text;
+        output!.appendChild(span);
+        output!.scrollTop = output!.scrollHeight;
+      }
+
+      function execute() {
+        if (runtime.activeRun) {
+          if (myRunId !== null) return;
+          setStatus('another runner is busy...', 'warn');
+          return;
+        }
+
+        currentFiles.set(activeFile, editor!.value);
+        const payloadFiles: CodeFile[] = fileOrder.map((name) => ({
+          name,
+          code: currentFiles.get(name) ?? '',
+        }));
+
+        const id = runtime.nextId++;
+        myRunId = id;
+        clearOutput();
+        setRunningUI(true);
+        setStatus('starting...', 'warn');
+
+        runtime.activeRun = {
+          id,
+          timeoutMs,
+          timerId: null,
+          onStatus(message) {
+            setStatus(message, 'warn');
+          },
+          onRunning() {
+            setStatus('running...', 'warn');
+          },
+          onStdout(text) {
+            appendOutput(text, 'stdout');
+          },
+          onStderr(text) {
+            appendOutput(text, 'stderr');
+          },
+          onDone(elapsedMs) {
+            myRunId = null;
+            setRunningUI(false);
+            if (!hasOutput) {
+              clearOutput('(no output)');
+            }
+            const formatted = elapsedMs >= 1000 ? `${(elapsedMs / 1000).toFixed(2)}s` : `${elapsedMs}ms`;
+            setStatus(`done in ${formatted}`, 'primary');
+          },
+          onError(message) {
+            myRunId = null;
+            setRunningUI(false);
+            appendOutput(message.endsWith('\n') ? message : `${message}\n`, 'stderr');
+            setStatus('error', 'error');
+          },
+          onInterrupt() {
+            myRunId = null;
+            setRunningUI(false);
+            appendOutput('^C interrupted\n', 'warn');
+            setStatus('interrupted', 'warn');
+          },
+          onTimeout() {
+            myRunId = null;
+            setRunningUI(false);
+            appendOutput(`\nExecution timed out after ${timeoutSeconds}s — worker terminated.\n`, 'stderr');
+            setStatus(`timed out (${timeoutSeconds}s)`, 'error');
+          },
+        };
+
+        try {
+          const worker = ensureWorker(runtime);
+          worker.postMessage({
+            type: 'run',
+            id,
+            entrypoint,
+            files: payloadFiles,
+            packages,
+          });
+        } catch (err) {
+          const run = runtime.activeRun;
+          runtime.activeRun = null;
+          run?.onError(err instanceof Error ? err.message : String(err));
+        }
+      }
+
+      root.querySelectorAll<HTMLButtonElement>('[data-py-tab]').forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const name = tab.dataset.pyTab;
+          if (name && name !== activeFile) {
+            switchToFile(name);
+          }
+        });
+      });
+
+      editor.addEventListener('input', syncEditorLayout);
+      editor.addEventListener('scroll', syncScroll, { passive: true });
+      editor.addEventListener('keyup', () => requestAnimationFrame(syncScroll));
+      editor.addEventListener('click', () => requestAnimationFrame(syncScroll));
+      editor.addEventListener('select', () => requestAnimationFrame(syncScroll));
+
+      // Shift+wheel scrolls horizontally when lines overflow.
+      editor.addEventListener(
+        'wheel',
+        (e) => {
+          if (e.shiftKey && e.deltaY !== 0 && editor.scrollWidth > editor.clientWidth) {
+            e.preventDefault();
+            editor.scrollLeft += e.deltaY;
+            syncScroll();
+          }
+        },
+        { passive: false },
+      );
+
+      // Auto-slide horizontally (and vertically) while drag-selecting near or past edges.
+      let dragSelecting = false;
+      let dragX = 0;
+      let dragY = 0;
+      let dragRaf: number | null = null;
+
+      function stopDragAutoScroll() {
+        dragSelecting = false;
+        if (dragRaf !== null) {
+          cancelAnimationFrame(dragRaf);
+          dragRaf = null;
+        }
+        window.removeEventListener('mousemove', onDragMove);
+        window.removeEventListener('mouseup', stopDragAutoScroll);
+        window.removeEventListener('blur', stopDragAutoScroll);
+      }
+
+      function tickDragAutoScroll() {
+        if (!dragSelecting || !document.contains(editor)) {
+          stopDragAutoScroll();
+          return;
+        }
+        const rect = editor!.getBoundingClientRect();
+        const edgeX = 44;
+        const edgeY = 32;
+        let dx = 0;
+        let dy = 0;
+
+        if (dragX > rect.right - edgeX) {
+          const depth = Math.min(120, dragX - (rect.right - edgeX));
+          dx = Math.max(4, Math.round(depth * 0.22));
+        } else if (dragX < rect.left + edgeX) {
+          const depth = Math.min(120, rect.left + edgeX - dragX);
+          dx = -Math.max(4, Math.round(depth * 0.22));
+        }
+
+        if (dragY > rect.bottom - edgeY) {
+          const depth = Math.min(120, dragY - (rect.bottom - edgeY));
+          dy = Math.max(3, Math.round(depth * 0.18));
+        } else if (dragY < rect.top + edgeY) {
+          const depth = Math.min(120, rect.top + edgeY - dragY);
+          dy = -Math.max(3, Math.round(depth * 0.18));
+        }
+
+        if (dx !== 0) editor!.scrollLeft += dx;
+        if (dy !== 0) editor!.scrollTop += dy;
+        syncScroll();
+
+        dragRaf = requestAnimationFrame(tickDragAutoScroll);
+      }
+
+      function onDragMove(e: MouseEvent) {
+        if ((e.buttons & 1) === 0) {
+          stopDragAutoScroll();
+          return;
+        }
+        dragX = e.clientX;
+        dragY = e.clientY;
+      }
+
+      editor.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        dragSelecting = true;
+        dragX = e.clientX;
+        dragY = e.clientY;
+        window.addEventListener('mousemove', onDragMove, { passive: true });
+        window.addEventListener('mouseup', stopDragAutoScroll, { once: true });
+        window.addEventListener('blur', stopDragAutoScroll, { once: true });
+        if (dragRaf === null) {
+          dragRaf = requestAnimationFrame(tickDragAutoScroll);
+        }
+      });
+
+      editor.addEventListener('keydown', (e) => {
+        requestAnimationFrame(syncScroll);
+        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+          e.preventDefault();
+          execute();
+          return;
+        }
+
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          const start = editor.selectionStart;
+          const end = editor.selectionEnd;
+          const value = editor.value;
+
+          if (e.shiftKey) {
+            const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+            const lineSlice = value.slice(lineStart, start);
+            const removeCount = Math.min(4, lineSlice.match(/^ */)?.[0].length ?? 0);
+            if (removeCount > 0) {
+              editor.value = value.slice(0, lineStart) + value.slice(lineStart + removeCount);
+              editor.selectionStart = Math.max(lineStart, start - removeCount);
+              editor.selectionEnd = Math.max(lineStart, end - removeCount);
+              syncEditorLayout();
+            }
+          } else {
+            const indent = '    ';
+            editor.value = value.slice(0, start) + indent + value.slice(end);
+            editor.selectionStart = editor.selectionEnd = start + indent.length;
+            syncEditorLayout();
+          }
+        }
+      });
+
+      runBtn.addEventListener('click', execute);
+
+      stopBtn.addEventListener('click', () => {
+        if (myRunId !== null && runtime.activeRun?.id === myRunId) {
+          terminateActiveRun(runtime);
+        }
+      });
+
+      resetBtn.addEventListener('click', () => {
+        for (const name of fileOrder) {
+          const base = baselineFiles.get(name) ?? '';
+          currentFiles.set(name, base);
+          updateDirtyIndicator(name);
+        }
+        editor.value = currentFiles.get(activeFile) ?? '';
+        syncEditorLayout();
+        setStatus('reset', 'muted');
+      });
+
+      clearBtn.addEventListener('click', () => {
+        clearOutput('Click [run] to execute Python + NumPy right in your browser.');
+        setStatus('idle', 'muted');
+      });
+
+      root.querySelectorAll<HTMLButtonElement>('[data-py-preset]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.dataset.pyPreset);
+          const preset = presets[idx];
+          if (!preset) return;
+
+          if (preset.files && preset.files.length > 0) {
+            for (const f of preset.files) {
+              baselineFiles.set(f.name, f.code);
+              currentFiles.set(f.name, f.code);
+              updateDirtyIndicator(f.name);
+            }
+            editor.value = currentFiles.get(activeFile) ?? '';
+            syncEditorLayout();
+          } else if (preset.code !== undefined) {
+            baselineFiles.set(entrypoint, preset.code);
+            currentFiles.set(entrypoint, preset.code);
+            updateDirtyIndicator(entrypoint);
+            if (activeFile !== entrypoint) {
+              switchToFile(entrypoint);
+            } else {
+              editor.value = preset.code;
+              syncEditorLayout();
+            }
+          }
+
+          root.querySelectorAll<HTMLButtonElement>('[data-py-preset]').forEach((other) => {
+            const selected = Number(other.dataset.pyPreset) === idx;
+            other.classList.toggle('border-primary/50', selected);
+            other.classList.toggle('bg-primary/15', selected);
+            other.classList.toggle('text-primary', selected);
+            other.classList.toggle('border-border', !selected);
+            other.classList.toggle('bg-background/40', !selected);
+            other.classList.toggle('text-muted-foreground', !selected);
+          });
+
+          setStatus(`loaded ${preset.label}`, 'muted');
+        });
+      });
+
+      syncEditorLayout();
+    });
+
+    if (!(window as unknown as { __pyodideSwapBound?: boolean }).__pyodideSwapBound) {
+      (window as unknown as { __pyodideSwapBound?: boolean }).__pyodideSwapBound = true;
+      document.addEventListener('astro:before-swap', () => {
+        const rt = getRuntime();
+        if (rt.activeRun) {
+          terminateActiveRun(rt);
+        }
+      });
+    }
+  }
+
+  document.addEventListener('astro:page-load', initPythonRunners);
+</script>
