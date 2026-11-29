@@ -2,6 +2,7 @@
 import Layout from '../../layouts/Layout.astro';
 import TableOfContents from '../../components/TableOfContents.astro';
 import CopyCode from '../../components/CopyCode.astro';
+import ImageZoom from '../../components/ImageZoom.astro';
 import PostNavigation from '../../components/PostNavigation.astro';
 import Breadcrumbs from '../../components/Breadcrumbs.astro';
 import { render } from 'astro:content';
@@ -76,4 +77,5 @@ const { Content, headings } = await render(post);
   </footer>
 
   <CopyCode />
+  <ImageZoom />
 </Layout>

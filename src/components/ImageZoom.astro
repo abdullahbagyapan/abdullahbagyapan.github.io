@@ -1,0 +1,310 @@
+<div
+  id="image-zoom-overlay"
+  class="fixed inset-0 z-[100] hidden flex-col bg-background/95 backdrop-blur-md"
+  role="dialog"
+  aria-modal="true"
+  aria-label="Zoomed image view"
+  aria-hidden="true"
+>
+  <div class="flex items-center justify-between gap-4 px-4 py-3 bg-card/90 border-b border-border font-mono text-xs text-muted-foreground shrink-0">
+    <span id="image-zoom-caption" class="truncate"></span>
+    <div class="flex items-center gap-2 shrink-0">
+      <button
+        type="button"
+        data-zoom-action="out"
+        class="px-2 py-1 bg-secondary rounded hover:text-primary transition-colors cursor-pointer"
+        aria-label="Zoom out"
+      >
+        [-]
+      </button>
+      <span id="image-zoom-level" class="min-w-[4ch] text-center text-foreground">100%</span>
+      <button
+        type="button"
+        data-zoom-action="in"
+        class="px-2 py-1 bg-secondary rounded hover:text-primary transition-colors cursor-pointer"
+        aria-label="Zoom in"
+      >
+        [+]
+      </button>
+      <button
+        type="button"
+        data-zoom-action="reset"
+        class="px-2 py-1 bg-secondary rounded hover:text-primary transition-colors cursor-pointer"
+        aria-label="Reset zoom"
+      >
+        [reset]
+      </button>
+      <button
+        type="button"
+        data-zoom-action="close"
+        class="px-2 py-1 bg-secondary rounded hover:text-destructive transition-colors cursor-pointer"
+        aria-label="Close zoom view"
+      >
+        [×]
+      </button>
+    </div>
+  </div>
+
+  <div
+    id="image-zoom-stage"
+    class="flex-1 relative overflow-hidden flex items-center justify-center p-4 sm:p-8 select-none touch-none"
+  >
+    <img
+      id="image-zoom-img"
+      src=""
+      alt=""
+      draggable="false"
+      class="max-w-full max-h-full object-contain rounded-lg border border-border shadow-2xl select-none"
+    />
+  </div>
+
+  <div class="px-4 py-2 text-center font-mono text-[11px] text-muted-foreground/80 bg-card/70 border-t border-border/60 shrink-0">
+    click image to zoom · scroll to adjust · drag to pan · esc to close
+  </div>
+</div>
+
+<script>
+  const MIN_SCALE = 1;
+  const MAX_SCALE = 4;
+  const BUTTON_STEP = 0.5;
+  const WHEEL_STEP = 0.25;
+
+  function initImageZoom() {
+    const overlay = document.getElementById('image-zoom-overlay');
+    const stage = document.getElementById('image-zoom-stage');
+    const zoomImg = document.getElementById('image-zoom-img') as HTMLImageElement | null;
+    const caption = document.getElementById('image-zoom-caption');
+    const levelEl = document.getElementById('image-zoom-level');
+
+    if (!overlay || !stage || !zoomImg || !caption || !levelEl || overlay.dataset.bound) return;
+    overlay.dataset.bound = '1';
+
+    // Portal to body so ancestor backdrop-filter containers don't trap position:fixed.
+    if (overlay.parentElement !== document.body) {
+      document.body.appendChild(overlay);
+    }
+
+    let scale = 1;
+    let tx = 0;
+    let ty = 0;
+    let isDragging = false;
+    let didDrag = false;
+    let startX = 0;
+    let startY = 0;
+    let originTx = 0;
+    let originTy = 0;
+    let activeTrigger: HTMLElement | null = null;
+    let previousOverflow = '';
+
+    const isOpen = () => !overlay.classList.contains('hidden');
+
+    function clampPan() {
+      if (scale <= 1) {
+        tx = 0;
+        ty = 0;
+        return;
+      }
+      const maxX = Math.max(0, (zoomImg!.offsetWidth * scale - stage!.clientWidth) / 2 + 48);
+      const maxY = Math.max(0, (zoomImg!.offsetHeight * scale - stage!.clientHeight) / 2 + 48);
+      tx = Math.min(maxX, Math.max(-maxX, tx));
+      ty = Math.min(maxY, Math.max(-maxY, ty));
+    }
+
+    function applyTransform(animate = false) {
+      zoomImg!.style.transition = animate ? 'transform 150ms ease' : 'none';
+      zoomImg!.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
+      zoomImg!.style.cursor = scale > 1 ? (isDragging ? 'grabbing' : 'grab') : 'zoom-in';
+      levelEl!.textContent = `${Math.round(scale * 100)}%`;
+    }
+
+    function resetView(animate = true) {
+      scale = 1;
+      tx = 0;
+      ty = 0;
+      isDragging = false;
+      applyTransform(animate);
+    }
+
+    function setZoom(nextScale: number, animate = true) {
+      const clamped = Math.min(MAX_SCALE, Math.max(MIN_SCALE, Number(nextScale.toFixed(2))));
+      scale = clamped;
+      clampPan();
+      applyTransform(animate);
+    }
+
+    function openZoom(img: HTMLImageElement) {
+      activeTrigger = img;
+      zoomImg!.src = img.currentSrc || img.src;
+      zoomImg!.alt = img.alt || '';
+      caption!.textContent = img.alt || 'image preview';
+
+      previousOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+
+      overlay!.classList.remove('hidden');
+      overlay!.classList.add('flex');
+      overlay!.setAttribute('aria-hidden', 'false');
+
+      resetView(false);
+
+      const closeBtn = overlay!.querySelector<HTMLButtonElement>('[data-zoom-action="close"]');
+      closeBtn?.focus();
+    }
+
+    function closeZoom() {
+      if (!isOpen()) return;
+      overlay!.classList.add('hidden');
+      overlay!.classList.remove('flex');
+      overlay!.setAttribute('aria-hidden', 'true');
+      document.body.style.overflow = previousOverflow;
+      resetView(false);
+      activeTrigger?.focus();
+      activeTrigger = null;
+    }
+
+    overlay.querySelectorAll<HTMLButtonElement>('[data-zoom-action]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const action = btn.dataset.zoomAction;
+        if (action === 'in') setZoom(scale + BUTTON_STEP);
+        else if (action === 'out') setZoom(scale - BUTTON_STEP);
+        else if (action === 'reset') resetView(true);
+        else if (action === 'close') closeZoom();
+      });
+    });
+
+    stage.addEventListener('click', (e) => {
+      if (e.target === stage) closeZoom();
+    });
+
+    stage.addEventListener(
+      'wheel',
+      (e) => {
+        if (!isOpen()) return;
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? WHEEL_STEP : -WHEEL_STEP;
+        const prevScale = scale;
+        const nextScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, Number((scale + delta).toFixed(2))));
+        if (nextScale === prevScale) return;
+
+        if (nextScale === 1) {
+          scale = 1;
+          tx = 0;
+          ty = 0;
+        } else {
+          const rect = zoomImg.getBoundingClientRect();
+          const cx = rect.left + rect.width / 2;
+          const cy = rect.top + rect.height / 2;
+          const ratio = nextScale / prevScale;
+          tx = tx + (cx - e.clientX) * (ratio - 1);
+          ty = ty + (cy - e.clientY) * (ratio - 1);
+          scale = nextScale;
+          clampPan();
+        }
+        applyTransform(false);
+      },
+      { passive: false },
+    );
+
+    zoomImg.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      startX = e.clientX;
+      startY = e.clientY;
+      originTx = tx;
+      originTy = ty;
+      didDrag = false;
+      if (scale > 1) {
+        isDragging = true;
+        zoomImg.setPointerCapture(e.pointerId);
+        applyTransform(false);
+      }
+    });
+
+    zoomImg.addEventListener('pointermove', (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (Math.hypot(dx, dy) > 4) didDrag = true;
+      tx = originTx + dx;
+      ty = originTy + dy;
+      clampPan();
+      applyTransform(false);
+    });
+
+    const endDrag = () => {
+      if (!isDragging) return;
+      isDragging = false;
+      applyTransform(false);
+    };
+
+    zoomImg.addEventListener('pointerup', endDrag);
+    zoomImg.addEventListener('pointercancel', endDrag);
+
+    zoomImg.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (didDrag) {
+        didDrag = false;
+        return;
+      }
+      if (scale === 1) {
+        const rect = zoomImg.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const nextScale = 2;
+        tx = (cx - e.clientX) * (nextScale - 1);
+        ty = (cy - e.clientY) * (nextScale - 1);
+        scale = nextScale;
+        clampPan();
+        applyTransform(true);
+      } else {
+        resetView(true);
+      }
+    });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!isOpen()) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeZoom();
+      } else if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        setZoom(scale + BUTTON_STEP);
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        setZoom(scale - BUTTON_STEP);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        resetView(true);
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener(
+      'astro:before-swap',
+      () => {
+        closeZoom();
+        document.removeEventListener('keydown', onKeyDown);
+        overlay.remove();
+      },
+      { once: true },
+    );
+
+    document.querySelectorAll<HTMLImageElement>('.prose img').forEach((img) => {
+      if (img.dataset.zoomBound || img.closest('a') || img.hasAttribute('data-no-zoom')) return;
+      img.dataset.zoomBound = '1';
+      img.setAttribute('tabindex', '0');
+      img.setAttribute('role', 'button');
+      img.setAttribute('aria-label', img.alt ? `Zoom image: ${img.alt}` : 'Zoom image');
+
+      img.addEventListener('click', () => openZoom(img));
+      img.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openZoom(img);
+        }
+      });
+    });
+  }
+
+  document.addEventListener('astro:page-load', initImageZoom);
+</script>
