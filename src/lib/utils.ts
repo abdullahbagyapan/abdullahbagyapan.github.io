@@ -3,7 +3,11 @@ import { getCollection, type CollectionEntry } from 'astro:content';
 export async function getBlogPosts(): Promise<CollectionEntry<'blog'>[]> {
   const posts = await getCollection('blog');
   const visible = import.meta.env.PROD ? posts.filter((p) => !p.data.draft) : posts;
-  return [...visible].sort((a, b) => b.data.date.getTime() - a.data.date.getTime());
+  return [...visible].sort(
+    (a, b) =>
+      b.data.date.getTime() - a.data.date.getTime() ||
+      b.id.localeCompare(a.id, undefined, { numeric: true }),
+  );
 }
 
 export function formatDate(date: Date, style: 'long' | 'short' | 'monthDay' = 'long'): string {
