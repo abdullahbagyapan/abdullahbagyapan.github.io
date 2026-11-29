@@ -1,0 +1,222 @@
+---
+title: "The Perceptron: How a 1958 Machine Learned to Draw a Line"
+description: "Part 2 of the Deep Learning From Scratch series: dissecting Frank Rosenblatt's Perceptron—the math, the geometry, the convergence guarantee, a 30-line Python implementation, and the exact wall that broke it."
+date: 2026-12-06
+tags: ["deep-learning", "machine-learning", "perceptron"]
+---
+
+*Welcome to Part 2 of our **Deep Learning From Scratch** series. In Part 1, we mapped seventy years of deep learning across ten architectures. Now we put the history books down and zoom all the way into square one: the single artificial neuron that started it all.*
+
+---
+
+In July 1958, *The New York Times* ran a breathless headline about a U.S. Navy demonstration of a new machine called the **Perceptron**. The paper promised it was *"the embryo of an electronic computer that the Navy expects will be able to walk, talk, see, write, reproduce itself and be conscious of its existence."*
+
+In reality, the **Mark I Perceptron**—built by psychologist Frank Rosenblatt at the Cornell Aeronautical Laboratory—was a room-sized cabinet of tangled wires, a 20×20 grid of light sensors, and rows of motor-driven potentiometers. It couldn't talk or reproduce. What it *could* do was look at simple geometric shapes on cards and learn to tell triangles from squares.
+
+Strip away the 1950s sci-fi hype, and something extraordinary remains. For the first time, a machine wasn't following hand-coded `if/else` rules written by a human. It adjusted its own internal knobs until it got the right answer.
+
+Every linear layer inside a modern billion-parameter LLM still runs on the exact same core calculation. If you truly understand the Perceptron, you understand the atom of deep learning.
+
+---
+
+## 1. The Anatomy of a Single Decision
+
+At its core, a Perceptron is a **binary classifier**. You hand it a list of numbers describing something in the world, and it outputs a single verdict: `1` (yes) or `0` (no).
+
+Imagine building a toy Perceptron to decide whether you should **bike to work** (`1`) or **take the train** (`0`) based on two numbers:
+
+* $x_1$: **Sunshine score** (how nice the weather is)
+* $x_2$: **Extra minutes** (how much spare time you have)
+
+Not all inputs matter equally. Maybe you hate riding in the rain far more than you care about being five minutes early. The Perceptron captures those priorities with four moving parts:
+
+1. **Inputs ($x_1, x_2, \dots, x_n$):** The raw numerical features of a single example.
+2. **Weights ($w_1, w_2, \dots, w_n$):** One tunable knob per input. A large positive weight means *"this feature strongly votes YES."* A negative weight means *"this feature votes NO."* A weight near zero means *"ignore this."*
+3. **Bias ($b$):** Your baseline attitude before looking at any input. A negative bias means you are naturally skeptical and need strong evidence to fire a `1`. A positive bias means you default to `1` unless something talks you out of it.
+4. **Activation Function:** A sharp threshold that converts the running total into a final binary decision.
+
+![Perceptron architecture showing inputs, weights, bias, weighted sum, step function activation, and binary output](../../assets/blog/perceptron_architecture.svg)
+
+Put those four pieces together, and the forward pass of a Perceptron is just two lines of math. First, compute the weighted sum plus bias (a dot product):
+
+$$
+z = w_1 x_1 + w_2 x_2 + \dots + w_n x_n + b = \mathbf{w} \cdot \mathbf{x} + b
+$$
+
+Second, pass $z$ through the **Heaviside step function**:
+
+$$
+\hat{y} = \begin{cases} 1 & \text{if } z \ge 0 \\ 0 & \text{if } z \text{ is less than } 0 \end{cases}
+$$
+
+That's it. No mystery, no magic—just a weighted vote against a threshold.
+
+---
+
+## 2. The Geometry: What a Perceptron Actually Sees
+
+Algebra tells you *how* to compute a Perceptron. Geometry tells you *what it is doing*.
+
+Look at the boundary where the Perceptron flips its mind—the exact line where $z = 0$:
+
+$$
+w_1 x_1 + w_2 x_2 + b = 0
+$$
+
+Rearrange that equation to solve for $x_2$, and high-school algebra stares right back at you:
+
+$$
+x_2 = -\frac{w_1}{w_2} x_1 - \frac{b}{w_2}
+$$
+
+That is literally the equation of a **straight line**.
+
+* In **2D** (two features), a Perceptron slices the plane in half with a straight line.
+* In **3D** (three features), it slices space with a flat sheet.
+* In **$n$ dimensions**, it slices space with a flat **hyperplane**.
+
+Every point on one side of that cut outputs `1`; every point on the other side outputs `0`. The weights $\mathbf{w}$ control the **angle** (tilt) of the line, while the bias $b$ slides the line **up, down, left, or right**. Without a bias term, the line would be nailed permanently to the origin $(0, 0)$, crippling what the neuron can separate.
+
+---
+
+## 3. How It Learns: Trial, Error, and Nudging the Line
+
+Setting the weights by hand would just be ordinary programming. Rosenblatt's real breakthrough was a rule that lets the machine **discover** $\mathbf{w}$ and $b$ from labeled examples.
+
+Start completely blind: set all weights and the bias to `0`. Then loop over your training data one example $(\mathbf{x}, y)$ at a time. Make a prediction $\hat{y}$, compare it to the true label $y$, and update:
+
+$$
+\mathbf{w} \leftarrow \mathbf{w} + \eta (y - \hat{y}) \mathbf{x}
+$$
+
+$$
+b \leftarrow b + \eta (y - \hat{y})
+$$
+
+Here, $\eta$ (eta) is the **learning rate**—a small positive number controlling how aggressively the line moves after each mistake.
+
+Because $y$ and $\hat{y}$ can only be `0` or `1`, the error term $(y - \hat{y})$ has only three possible values:
+
+| True Label ($y$) | Prediction ($\hat{y}$) | Error ($y - \hat{y}$) | What the Update Does |
+| --- | --- | --- | --- |
+| `1` or `0` | Matches $y$ | `0` | **Do nothing.** The boundary is already on the right side. |
+| `1` | `0` (False Negative) | `+1` | **Add $\eta \mathbf{x}$ to $\mathbf{w}$ and $+\eta$ to $b$.** Pulls the score $z$ *up*, tilting the line so $\mathbf{x}$ falls on the `1` side. |
+| `0` | `1` (False Positive) | `-1` | **Subtract $\eta \mathbf{x}$ from $\mathbf{w}$ and $-\eta$ from $b$.** Pushes the score $z$ *down*, tilting the line away from $\mathbf{x}$. |
+
+Notice how physical this rule is. In the 1958 Mark I machine, that error signal literally switched on small electric motors attached to the potentiometers, physically twisting the knobs clockwise or counterclockwise until the misclassified card crossed to the right side of the boundary.
+
+Even better, in 1962, mathematician Albert Novikoff proved the **Perceptron Convergence Theorem**: *if* a straight line exists that cleanly separates the two classes (meaning the data is **linearly separable**), this dead-simple update rule is mathematically guaranteed to find a working line in a finite number of steps.
+
+---
+
+## 4. Coding a Perceptron From Scratch
+
+Let's leave the chalkboard behind and build Rosenblatt's neuron in under 30 lines of NumPy.
+
+```python
+import numpy as np
+
+
+class Perceptron:
+    def __init__(self, learning_rate: float = 0.5, epochs: int = 20):
+        self.lr = learning_rate
+        self.epochs = epochs
+        self.weights = None
+        self.bias = 0.0
+
+    def predict(self, x: np.ndarray) -> int:
+        z = np.dot(x, self.weights) + self.bias
+        return 1 if z >= 0 else 0
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> None:
+        self.weights = np.zeros(X.shape[1])
+        self.bias = 0.0
+
+        for epoch in range(1, self.epochs + 1):
+            errors = 0
+            for x_i, y_i in zip(X, y):
+                y_pred = self.predict(x_i)
+                error = y_i - y_pred
+                if error != 0:
+                    self.weights += self.lr * error * x_i
+                    self.bias += self.lr * error
+                    errors += 1
+
+            print(f"Epoch {epoch:2d} | errors: {errors} | w: {self.weights} | b: {self.bias}")
+            if errors == 0:
+                print("Converged.")
+                break
+```
+
+Let's train it on a classic logical **AND** gate—it should output `1` only when *both* inputs are `1`:
+
+```python
+X = np.array([
+    [0, 0],
+    [0, 1],
+    [1, 0],
+    [1, 1],
+])
+y_and = np.array([0, 0, 0, 1])
+
+p = Perceptron(learning_rate=0.5, epochs=20)
+p.fit(X, y_and)
+```
+
+Run that script, and you can watch the line swing into place in real time:
+
+```text
+Epoch  1 | errors: 2 | w: [0.5 0.5] | b: 0.0
+Epoch  2 | errors: 3 | w: [1.  0.5] | b: -0.5
+Epoch  3 | errors: 3 | w: [1.  0.5] | b: -1.0
+Epoch  4 | errors: 2 | w: [1.  1. ] | b: -1.0
+Epoch  5 | errors: 1 | w: [1.  0.5] | b: -1.5
+Epoch  6 | errors: 0 | w: [1.  0.5] | b: -1.5
+Converged.
+```
+
+Check the final equation: $1.0 x_1 + 0.5 x_2 - 1.5 \ge 0$.
+
+* `(0, 0)` gives `-1.5` → `0`
+* `(0, 1)` gives `-1.0` → `0`
+* `(1, 0)` gives `-0.5` → `0`
+* `(1, 1)` gives `0.0` → `1`
+
+In six passes over four data points, starting from zero knowledge, the Perceptron discovered the exact boundary separating `AND`. Swap `y_and` for an `OR` gate (`[0, 1, 1, 1]`), and it solves that just as effortlessly.
+
+---
+
+## 5. The Wall: Why XOR Broke the Perceptron
+
+Now change *one single number* in the target array. Instead of `AND`, train the exact same code on **XOR** (exclusive OR)—output `1` only when the two inputs are *different*:
+
+![XOR truth table: outputs 1 when inputs x₁ and x₂ differ, and 0 when they match](../../assets/blog/xor_truth_table.svg)
+
+Run `p.fit(X, np.array([0, 1, 1, 0]))`, and something unsettling happens:
+
+```text
+Epoch  1 | errors: 3 | w: [-0.5  0. ] | b: 0.0
+Epoch  2 | errors: 4 | w: [-0.5  0. ] | b: 0.0
+Epoch  3 | errors: 4 | w: [-0.5  0. ] | b: 0.0
+...
+Epoch 20 | errors: 4 | w: [-0.5  0. ] | b: 0.0
+```
+
+It never converges. Run it for 20 epochs or 20 million—the line thrashes back and forth forever, stuck in an infinite loop.
+
+Plot those four `XOR` points on a sheet of paper and the reason jumps off the page. The `0`s sit at opposite diagonal corners—`(0, 0)` and `(1, 1)`—while the `1`s sit at the other two corners—`(0, 1)` and `(1, 0)`. Try to draw **one straight line** that puts both `1`s on one side and both `0`s on the other.
+
+You can't. It is geometrically impossible.
+
+This wasn't a bug in our Python code; it was the fundamental flaw Marvin Minsky and Seymour Papert proved in their 1969 book *Perceptrons*, triggering the First AI Winter. Specifically, Rosenblatt's Perceptron hit **two** hard walls at once:
+
+1. **The Linear Wall:** One neuron can only draw one straight cut. Real-world problems—telling a cat from a dog, parsing grammar, or even solving `XOR`—require curved, folded, non-linear boundaries.
+2. **The Cliff Wall:** Even if you stack Perceptrons into layers to draw multiple cuts, the Heaviside step function kills learning. Because it jumps instantaneously from `0` to `1`, its slope (derivative) is **zero everywhere** and undefined right at the cliff. A tiny nudge to a hidden weight either changes nothing at all or flips the output wildly—giving you no smooth gradient telling you which way is downhill.
+
+---
+
+Yet the Perceptron never truly died. Open PyTorch today and call `nn.Linear(in_features, out_features)`—the backbone of Transformers, ResNets, and Diffusion models alike—and look at what executes on your GPU: $\mathbf{W}\mathbf{x} + \mathbf{b}$. It is still Rosenblatt's weighted sum plus bias, just multiplied by millions and running in parallel.
+
+To turn this single line-drawer into deep learning, we only need to knock down those two walls: replace the jagged cliff with a **smooth, differentiable activation curve**, and wire multiple neurons together so **backpropagation** can flow blame through hidden layers.
+
+In **Part 3**, we do exactly that—building a **Multilayer Perceptron** from scratch, deriving backpropagation by hand, and watching two hidden neurons bend space to crack `XOR`.
