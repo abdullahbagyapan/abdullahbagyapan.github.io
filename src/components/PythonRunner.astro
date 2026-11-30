@@ -6,10 +6,17 @@ export interface CodeFile {
   code: string;
 }
 
+export interface AssetFile {
+  name: string;
+  src: string;
+}
+
 export interface Preset {
   label: string;
   code?: string;
   files?: CodeFile[];
+  assets?: AssetFile[];
+  previewAsset?: string;
 }
 
 interface Props {
@@ -17,6 +24,7 @@ interface Props {
   entrypoint?: string;
   code?: string;
   files?: CodeFile[];
+  assets?: AssetFile[];
   packages?: string[];
   presets?: Preset[];
   timeoutMs?: number;
@@ -28,6 +36,7 @@ const {
   entrypoint,
   code,
   files = [],
+  assets = [],
   packages = ['numpy'],
   presets = [],
   timeoutMs = 30_000,
@@ -37,6 +46,8 @@ const {
 const normalizedPresets = presets.map((preset) => ({
   label: preset.label,
   ...(preset.code !== undefined ? { code: preset.code.trim() } : {}),
+  ...(preset.assets && preset.assets.length > 0 ? { assets: preset.assets } : {}),
+  ...(preset.previewAsset ? { previewAsset: preset.previewAsset } : {}),
   ...(preset.files
     ? {
         files: preset.files.map((file) => ({
@@ -46,6 +57,19 @@ const normalizedPresets = presets.map((preset) => ({
       }
     : {}),
 }));
+
+const allAssetsMap = new Map<string, AssetFile>();
+for (const asset of assets) allAssetsMap.set(asset.name, asset);
+for (const preset of normalizedPresets) {
+  for (const asset of preset.assets ?? []) {
+    if (!allAssetsMap.has(asset.name)) allAssetsMap.set(asset.name, asset);
+  }
+}
+const allAssets = Array.from(allAssetsMap.values());
+const initialVisibleAssetNames = new Set<string>([
+  ...assets.map((asset) => asset.name),
+  ...(normalizedPresets[0]?.assets ?? []).map((asset) => asset.name),
+]);
 
 const initialFiles: CodeFile[] =
   files.length > 0
@@ -81,6 +105,9 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
   data-timeout-ms={String(timeoutMs)}
 >
   <script type="application/json" data-py-files set:html={safeJson(initialFiles)} />
+  {assets.length > 0 && (
+    <script type="application/json" data-py-assets set:html={safeJson(assets)} />
+  )}
   {normalizedPresets.length > 0 && (
     <script type="application/json" data-py-presets set:html={safeJson(normalizedPresets)} />
   )}
@@ -93,20 +120,20 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
         <span class="terminal-button terminal-button-green"></span>
       </div>
       <span class="text-xs sm:text-sm text-muted-foreground font-mono truncate">{title}</span>
-      <span class="hidden sm:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded bg-background/60 text-muted-foreground border border-border/80">
+      <span class="hidden md:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded bg-background/60 text-muted-foreground border border-border/80">
         pyodide
       </span>
     </div>
 
     <div class="flex items-center flex-wrap gap-1.5 font-mono text-xs">
       {normalizedPresets.length > 0 && (
-        <div class="flex items-center gap-1 mr-1" role="group" aria-label="Code presets">
+        <div class="flex items-center flex-wrap gap-1 mr-1" role="group" aria-label="Code presets">
           {normalizedPresets.map((preset, idx) => (
             <button
               type="button"
               data-py-preset={idx}
               class:list={[
-                'px-2 py-1 rounded border transition-colors cursor-pointer',
+                'px-2 py-1 rounded border transition-colors cursor-pointer whitespace-nowrap',
                 idx === 0
                   ? 'border-primary/50 bg-primary/15 text-primary'
                   : 'border-border bg-background/40 text-muted-foreground hover:text-primary hover:border-primary/40',
@@ -121,7 +148,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
       <button
         type="button"
         data-py-reset
-        class="px-2 py-1 rounded border border-border bg-background/40 text-muted-foreground hover:text-foreground hover:border-muted-foreground/60 transition-colors cursor-pointer"
+        class="px-2 py-1 rounded border border-border bg-background/40 text-muted-foreground hover:text-foreground hover:border-muted-foreground/60 transition-colors cursor-pointer whitespace-nowrap"
         aria-label="Reset files"
       >
         [reset]
@@ -130,7 +157,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
       <button
         type="button"
         data-py-stop
-        class="hidden px-2 py-1 rounded border border-destructive/50 bg-destructive/15 text-destructive hover:bg-destructive/25 transition-colors cursor-pointer"
+        class="hidden min-w-[4.25rem] px-2.5 py-1 rounded border border-destructive/50 bg-destructive/15 text-destructive hover:bg-destructive/25 transition-colors cursor-pointer font-semibold text-center whitespace-nowrap"
         aria-label="Stop execution"
       >
         [stop]
@@ -139,7 +166,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
       <button
         type="button"
         data-py-run
-        class="px-2.5 py-1 rounded border border-primary/50 bg-primary/15 text-primary hover:bg-primary/25 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer font-semibold"
+        class="min-w-[4.25rem] px-2.5 py-1 rounded border border-primary/50 bg-primary/15 text-primary hover:bg-primary/25 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer font-semibold text-center whitespace-nowrap"
         aria-label="Run Python code"
       >
         [run]
@@ -161,6 +188,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
           role="tab"
           aria-selected={isActive ? 'true' : 'false'}
           data-py-tab={file.name}
+          data-py-tab-kind="code"
           class:list={[
             'group flex items-center gap-2 px-3.5 py-2 border-r border-border/70 border-t-2 whitespace-nowrap transition-colors cursor-pointer shrink-0',
             isActive
@@ -187,9 +215,29 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
         </button>
       );
     })}
+
+    {allAssets.map((asset) => {
+      const isVisible = initialVisibleAssetNames.has(asset.name);
+      return (
+        <button
+          type="button"
+          role="tab"
+          aria-selected="false"
+          data-py-tab={asset.name}
+          data-py-tab-kind="asset"
+          class:list={[
+            'group items-center gap-2 px-3.5 py-2 border-r border-border/70 border-t-2 border-t-transparent bg-transparent text-muted-foreground hover:text-foreground hover:bg-background/35 whitespace-nowrap transition-colors cursor-pointer shrink-0',
+            isVisible ? 'flex' : 'hidden',
+          ]}
+        >
+          <span class="text-[10px] font-semibold text-[#fab387]" aria-hidden="true">img</span>
+          <span>{asset.name}</span>
+        </button>
+      );
+    })}
   </div>
 
-  <div class="relative flex bg-background/70 font-mono text-xs sm:text-sm leading-6">
+  <div data-py-code-pane class="relative flex bg-background/70 font-mono text-xs sm:text-sm leading-6">
     <div
       data-py-gutter
       aria-hidden="true"
@@ -222,6 +270,21 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
     </div>
   </div>
 
+  {allAssets.length > 0 && (
+    <div
+      data-py-asset-pane
+      class="hidden bg-background/70 p-6 flex-col items-center justify-center gap-3 font-mono text-xs text-muted-foreground"
+    >
+      <img
+        data-py-asset-img
+        src=""
+        alt=""
+        class="max-h-72 max-w-full rounded-lg border border-border object-contain bg-background"
+      />
+      <span data-py-asset-caption></span>
+    </div>
+  )}
+
   <div class="border-t border-border bg-background/85 font-mono">
     <div class="flex items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-border/50 text-xs">
       <div class="flex items-center gap-2 min-w-0 truncate">
@@ -240,6 +303,11 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
         </button>
       </div>
     </div>
+
+    <div
+      data-py-gallery
+      class="hidden px-3 sm:px-4 pt-3 grid grid-cols-2 sm:grid-cols-4 gap-3"
+    ></div>
 
     <div
       data-py-output
@@ -296,10 +364,17 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
     code: string;
   }
 
+  interface AssetFile {
+    name: string;
+    src: string;
+  }
+
   interface Preset {
     label: string;
     code?: string;
     files?: CodeFile[];
+    assets?: AssetFile[];
+    previewAsset?: string;
   }
 
   interface ActiveRun {
@@ -310,6 +385,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
     onRunning: () => void;
     onStdout: (text: string) => void;
     onStderr: (text: string) => void;
+    onImage: (title: string, dataUrl: string) => void;
     onDone: (elapsedMs: number) => void;
     onError: (message: string) => void;
     onInterrupt: () => void;
@@ -366,6 +442,8 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
         run.onStdout(msg.text);
       } else if (msg.type === 'stderr') {
         run.onStderr(msg.text);
+      } else if (msg.type === 'image') {
+        run.onImage(msg.title, msg.dataUrl);
       } else if (msg.type === 'done') {
         clearRunTimer(run);
         runtime.activeRun = null;
@@ -409,11 +487,16 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
       if (root.dataset.bound) return;
       root.dataset.bound = '1';
 
+      const codePane = root.querySelector<HTMLElement>('[data-py-code-pane]');
+      const assetPane = root.querySelector<HTMLElement>('[data-py-asset-pane]');
+      const assetImg = root.querySelector<HTMLImageElement>('[data-py-asset-img]');
+      const assetCaption = root.querySelector<HTMLElement>('[data-py-asset-caption]');
       const editor = root.querySelector<HTMLTextAreaElement>('[data-py-editor]');
       const highlight = root.querySelector<HTMLElement>('[data-py-highlight]');
       const highlightInner = root.querySelector<HTMLElement>('[data-py-highlight-inner]');
       const gutter = root.querySelector<HTMLElement>('[data-py-gutter]');
       const gutterInner = root.querySelector<HTMLElement>('[data-py-gutter-inner]');
+      const gallery = root.querySelector<HTMLElement>('[data-py-gallery]');
       const output = root.querySelector<HTMLElement>('[data-py-output]');
       const status = root.querySelector<HTMLElement>('[data-py-status]');
       const runBtn = root.querySelector<HTMLButtonElement>('[data-py-run]');
@@ -421,14 +504,17 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
       const resetBtn = root.querySelector<HTMLButtonElement>('[data-py-reset]');
       const clearBtn = root.querySelector<HTMLButtonElement>('[data-py-clear]');
       const filesScript = root.querySelector<HTMLScriptElement>('[data-py-files]');
+      const assetsScript = root.querySelector<HTMLScriptElement>('[data-py-assets]');
       const presetsScript = root.querySelector<HTMLScriptElement>('[data-py-presets]');
 
       if (
+        !codePane ||
         !editor ||
         !highlight ||
         !highlightInner ||
         !gutter ||
         !gutterInner ||
+        !gallery ||
         !output ||
         !status ||
         !runBtn ||
@@ -441,6 +527,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
       }
 
       const initialFiles: CodeFile[] = JSON.parse(filesScript.textContent || '[]');
+      const baseAssets: AssetFile[] = assetsScript ? JSON.parse(assetsScript.textContent || '[]') : [];
       const presets: Preset[] = presetsScript ? JSON.parse(presetsScript.textContent || '[]') : [];
       const packages: string[] = JSON.parse(root.dataset.packages || '["numpy"]');
       const entrypoint = root.dataset.entrypoint || initialFiles[0]?.name || 'main.py';
@@ -452,9 +539,39 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
       const currentFiles = new Map<string, string>(initialFiles.map((f) => [f.name, f.code]));
       const scrollMemory = new Map<string, { top: number; left: number }>();
 
-      let activeFile = fileOrder[0] || entrypoint;
+      let activeAssets: AssetFile[] = [];
+      let assetMap = new Map<string, AssetFile>();
+      let activeCodeFile = fileOrder[0] || entrypoint;
+      let activeTab = activeCodeFile;
       let hasOutput = false;
       let myRunId: number | null = null;
+
+      function computeActiveAssets(presetIdx: number | null): AssetFile[] {
+        const merged = new Map<string, AssetFile>();
+        for (const asset of baseAssets) merged.set(asset.name, asset);
+        if (presetIdx !== null) {
+          for (const asset of presets[presetIdx]?.assets ?? []) {
+            merged.set(asset.name, asset);
+          }
+        }
+        return Array.from(merged.values());
+      }
+
+      function syncAssetTabs(nextAssets: AssetFile[]) {
+        activeAssets = nextAssets;
+        assetMap = new Map<string, AssetFile>(nextAssets.map((a) => [a.name, a]));
+
+        root.querySelectorAll<HTMLButtonElement>('[data-py-tab][data-py-tab-kind="asset"]').forEach((tab) => {
+          const name = tab.dataset.pyTab || '';
+          const visible = assetMap.has(name);
+          tab.classList.toggle('flex', visible);
+          tab.classList.toggle('hidden', !visible);
+        });
+
+        if (activeTab !== activeCodeFile && !assetMap.has(activeTab)) {
+          switchToCodeFile(entrypoint);
+        }
+      }
 
       function syncScroll() {
         const top = editor!.scrollTop;
@@ -472,8 +589,8 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
 
       function syncEditorLayout() {
         const value = editor!.value;
-        currentFiles.set(activeFile, value);
-        updateDirtyIndicator(activeFile);
+        currentFiles.set(activeCodeFile, value);
+        updateDirtyIndicator(activeCodeFile);
 
         const lines = value.split('\n').length;
         const nums: string[] = [];
@@ -487,17 +604,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
         syncScroll();
       }
 
-      function switchToFile(name: string) {
-        if (!currentFiles.has(name)) return;
-
-        currentFiles.set(activeFile, editor!.value);
-        scrollMemory.set(activeFile, { top: editor!.scrollTop, left: editor!.scrollLeft });
-        updateDirtyIndicator(activeFile);
-
-        activeFile = name;
-        editor!.value = currentFiles.get(name) ?? '';
-        editor!.setAttribute('aria-label', `Python code editor for ${name}`);
-
+      function updateTabHighlight(name: string) {
         root.querySelectorAll<HTMLButtonElement>('[data-py-tab]').forEach((tab) => {
           const isSelected = tab.dataset.pyTab === name;
           tab.setAttribute('aria-selected', isSelected ? 'true' : 'false');
@@ -508,12 +615,55 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
           tab.classList.toggle('bg-transparent', !isSelected);
           tab.classList.toggle('text-muted-foreground', !isSelected);
         });
+      }
+
+      function switchToCodeFile(name: string) {
+        if (!currentFiles.has(name)) return;
+
+        if (activeTab === activeCodeFile) {
+          currentFiles.set(activeCodeFile, editor!.value);
+          scrollMemory.set(activeCodeFile, { top: editor!.scrollTop, left: editor!.scrollLeft });
+          updateDirtyIndicator(activeCodeFile);
+        }
+
+        activeCodeFile = name;
+        activeTab = name;
+        codePane!.classList.remove('hidden');
+        codePane!.classList.add('flex');
+        assetPane?.classList.add('hidden');
+        assetPane?.classList.remove('flex');
+
+        editor!.value = currentFiles.get(name) ?? '';
+        editor!.setAttribute('aria-label', `Python code editor for ${name}`);
+        updateTabHighlight(name);
 
         syncEditorLayout();
         const saved = scrollMemory.get(name);
         editor!.scrollTop = saved?.top ?? 0;
         editor!.scrollLeft = saved?.left ?? 0;
         syncScroll();
+      }
+
+      function switchToAsset(name: string) {
+        const asset = assetMap.get(name);
+        if (!asset || !assetPane || !assetImg || !assetCaption) return;
+
+        if (activeTab === activeCodeFile) {
+          currentFiles.set(activeCodeFile, editor!.value);
+          scrollMemory.set(activeCodeFile, { top: editor!.scrollTop, left: editor!.scrollLeft });
+          updateDirtyIndicator(activeCodeFile);
+        }
+
+        activeTab = name;
+        codePane!.classList.add('hidden');
+        codePane!.classList.remove('flex');
+        assetPane.classList.remove('hidden');
+        assetPane.classList.add('flex');
+
+        assetImg.src = asset.src;
+        assetImg.alt = asset.name;
+        assetCaption.textContent = `${asset.name} — workspace image asset`;
+        updateTabHighlight(name);
       }
 
       function setStatus(text: string, tone: 'muted' | 'primary' | 'warn' | 'error' = 'muted') {
@@ -527,12 +677,42 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
 
       function setRunningUI(running: boolean) {
         runBtn!.disabled = running;
-        runBtn!.textContent = running ? '[running...]' : '[run]';
+        runBtn!.classList.toggle('hidden', running);
         stopBtn!.classList.toggle('hidden', !running);
+      }
+
+      function clearGallery() {
+        gallery!.innerHTML = '';
+        gallery!.classList.add('hidden');
+      }
+
+      function appendGalleryImage(title: string, src: string, allowRelative = false) {
+        const isValidDataUrl = src.startsWith('data:image/png;base64,');
+        const isValidRelative = allowRelative && src.startsWith('/') && !src.startsWith('//');
+        if (!isValidDataUrl && !isValidRelative) return;
+
+        const fig = document.createElement('figure');
+        fig.className = 'flex flex-col items-center gap-1.5 p-2 rounded-lg bg-card/50 border border-border/70';
+
+        const img = document.createElement('img');
+        img.src = src;
+        img.alt = title || 'output image';
+        img.className = 'w-full aspect-square object-contain rounded border border-border/50 bg-background';
+
+        const cap = document.createElement('figcaption');
+        cap.className = 'text-[11px] text-muted-foreground text-center truncate w-full';
+        cap.textContent = title || 'output';
+
+        fig.appendChild(img);
+        fig.appendChild(cap);
+        gallery!.appendChild(fig);
+        gallery!.classList.remove('hidden');
+        clearBtn!.classList.remove('hidden');
       }
 
       function clearOutput(placeholder = '') {
         hasOutput = false;
+        clearGallery();
         output!.innerHTML = '';
         if (placeholder) {
           output!.textContent = placeholder;
@@ -565,7 +745,9 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
           return;
         }
 
-        currentFiles.set(activeFile, editor!.value);
+        if (activeTab === activeCodeFile) {
+          currentFiles.set(activeCodeFile, editor!.value);
+        }
         const payloadFiles: CodeFile[] = fileOrder.map((name) => ({
           name,
           code: currentFiles.get(name) ?? '',
@@ -593,10 +775,13 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
           onStderr(text) {
             appendOutput(text, 'stderr');
           },
+          onImage(title, dataUrl) {
+            appendGalleryImage(title, dataUrl, false);
+          },
           onDone(elapsedMs) {
             myRunId = null;
             setRunningUI(false);
-            if (!hasOutput) {
+            if (!hasOutput && gallery!.children.length === 0) {
               clearOutput('(no output)');
             }
             const formatted = elapsedMs >= 1000 ? `${(elapsedMs / 1000).toFixed(2)}s` : `${elapsedMs}ms`;
@@ -629,6 +814,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
             id,
             entrypoint,
             files: payloadFiles,
+            assets: activeAssets,
             packages,
           });
         } catch (err) {
@@ -641,9 +827,10 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
       root.querySelectorAll<HTMLButtonElement>('[data-py-tab]').forEach((tab) => {
         tab.addEventListener('click', () => {
           const name = tab.dataset.pyTab;
-          if (name && name !== activeFile) {
-            switchToFile(name);
-          }
+          const kind = tab.dataset.pyTabKind;
+          if (!name || name === activeTab) return;
+          if (kind === 'asset') switchToAsset(name);
+          else switchToCodeFile(name);
         });
       });
 
@@ -786,8 +973,10 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
           currentFiles.set(name, base);
           updateDirtyIndicator(name);
         }
-        editor.value = currentFiles.get(activeFile) ?? '';
-        syncEditorLayout();
+        if (activeTab === activeCodeFile) {
+          editor.value = currentFiles.get(activeCodeFile) ?? '';
+          syncEditorLayout();
+        }
         setStatus('reset', 'muted');
       });
 
@@ -808,18 +997,29 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
               currentFiles.set(f.name, f.code);
               updateDirtyIndicator(f.name);
             }
-            editor.value = currentFiles.get(activeFile) ?? '';
-            syncEditorLayout();
+            switchToCodeFile(activeCodeFile);
           } else if (preset.code !== undefined) {
             baselineFiles.set(entrypoint, preset.code);
             currentFiles.set(entrypoint, preset.code);
             updateDirtyIndicator(entrypoint);
-            if (activeFile !== entrypoint) {
-              switchToFile(entrypoint);
+            if (activeTab !== entrypoint) {
+              switchToCodeFile(entrypoint);
             } else {
               editor.value = preset.code;
               syncEditorLayout();
             }
+          }
+
+          syncAssetTabs(computeActiveAssets(idx));
+
+          if (preset.previewAsset) {
+            const asset = assetMap.get(preset.previewAsset);
+            clearOutput(`Loaded ${preset.previewAsset} — click [run] to process edges.`);
+            if (asset) {
+              appendGalleryImage(`Input (${asset.name})`, asset.src, true);
+            }
+          } else {
+            clearOutput('Click [run] to execute Python + NumPy right in your browser.');
           }
 
           root.querySelectorAll<HTMLButtonElement>('[data-py-preset]').forEach((other) => {
@@ -836,6 +1036,14 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
         });
       });
 
+      syncAssetTabs(computeActiveAssets(presets.length > 0 ? 0 : null));
+      if (presets[0]?.previewAsset) {
+        const asset = assetMap.get(presets[0].previewAsset);
+        if (asset) {
+          clearOutput(`Loaded ${asset.name} — click [run] to process edges.`);
+          appendGalleryImage(`Input (${asset.name})`, asset.src, true);
+        }
+      }
       syncEditorLayout();
     });
 

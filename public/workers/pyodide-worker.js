@@ -1,9 +1,11 @@
 const PYODIDE_BASE = 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/';
 const WORKSPACE_DIR = '/workspace';
 const MAX_OUTPUT_CHARS = 100_000;
+const MAX_IMAGES_PER_RUN = 8;
 
 let pyodidePromise = null;
 const loadedPackages = new Set();
+const assetCache = new Map();
 
 let sleepView = null;
 try {
@@ -55,20 +57,48 @@ function clearWorkspaceDir(FS, dir) {
   }
 }
 
-function writeWorkspaceFiles(pyodide, files) {
+function ensureParentDirs(FS, relPath) {
+  const segments = relPath.split('/');
+  let current = WORKSPACE_DIR;
+  for (let i = 0; i < segments.length - 1; i++) {
+    current = `${current}/${segments[i]}`;
+    if (!FS.analyzePath(current).exists) {
+      FS.mkdir(current);
+    }
+  }
+}
+
+async function fetchAssetBytes(src) {
+  if (typeof src !== 'string' || !src.startsWith('/') || src.startsWith('//')) {
+    throw new Error(`Disallowed asset path: ${src}`);
+  }
+  if (assetCache.has(src)) return assetCache.get(src);
+  const res = await fetch(src);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch workspace asset "${src}" (${res.status})`);
+  }
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  assetCache.set(src, bytes);
+  return bytes;
+}
+
+async function writeWorkspaceFiles(pyodide, files, assets) {
   const { FS } = pyodide;
   clearWorkspaceDir(FS, WORKSPACE_DIR);
 
+  if (Array.isArray(assets)) {
+    for (const asset of assets) {
+      if (!asset?.name || !asset?.src) continue;
+      const rel = sanitizeRelPath(asset.name);
+      ensureParentDirs(FS, rel);
+      const bytes = await fetchAssetBytes(asset.src);
+      FS.writeFile(`${WORKSPACE_DIR}/${rel}`, bytes);
+    }
+  }
+
   for (const file of files) {
     const rel = sanitizeRelPath(file.name);
-    const segments = rel.split('/');
-    let current = WORKSPACE_DIR;
-    for (let i = 0; i < segments.length - 1; i++) {
-      current = `${current}/${segments[i]}`;
-      if (!FS.analyzePath(current).exists) {
-        FS.mkdir(current);
-      }
-    }
+    ensureParentDirs(FS, rel);
     FS.writeFile(`${WORKSPACE_DIR}/${rel}`, file.code, { encoding: 'utf8' });
   }
 }
@@ -139,7 +169,7 @@ del _pyodide_sleep, __worker_sleep_ms
 }
 
 self.onmessage = async (event) => {
-  const { type, id, code, files, entrypoint, packages } = event.data || {};
+  const { type, id, code, files, assets, entrypoint, packages } = event.data || {};
   if (type !== 'run') return;
 
   try {
@@ -158,10 +188,13 @@ self.onmessage = async (event) => {
       normalizedFiles.find((file) => file.name === safeEntry) || normalizedFiles[0];
     const entryPath = `${WORKSPACE_DIR}/${entryFile.name}`;
 
-    writeWorkspaceFiles(pyodide, normalizedFiles);
+    await writeWorkspaceFiles(pyodide, normalizedFiles, assets);
 
     const allSource = normalizedFiles.map((file) => file.code).join('\n');
-    await pyodide.loadPackagesFromImports(allSource, {
+    const importProbeSource = /\bshow_image\b/.test(allSource)
+      ? `${allSource}\nfrom PIL import Image\n`
+      : allSource;
+    await pyodide.loadPackagesFromImports(importProbeSource, {
       messageCallback: (msg) => {
         if (typeof msg === 'string' && msg.toLowerCase().startsWith('loading ')) {
           self.postMessage({ type: 'status', id, message: msg.toLowerCase() });
@@ -208,6 +241,19 @@ del _prepare_workspace
       self.postMessage({ type: stream, id, text: chunk });
     };
 
+    let emittedImages = 0;
+    const emitImage = (title, dataUrl) => {
+      if (emittedImages >= MAX_IMAGES_PER_RUN) return;
+      if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) return;
+      emittedImages += 1;
+      self.postMessage({
+        type: 'image',
+        id,
+        title: String(title || ''),
+        dataUrl,
+      });
+    };
+
     pyodide.setStdout({
       batched: (line) => emitStream('stdout', line),
     });
@@ -221,6 +267,47 @@ del _prepare_workspace
     const namespace = pyodide.globals.get('dict')();
     namespace.set('__name__', '__main__');
     namespace.set('__file__', entryPath);
+    namespace.set('__emit_image', emitImage);
+
+    // Expose show_image(img, title="") for rendering PIL images, paths, or NumPy arrays.
+    pyodide.runPython(
+      `
+def show_image(img, title="", _emit=__emit_image):
+    import base64
+    import io
+    import numpy as np
+    from PIL import Image
+
+    if isinstance(img, str):
+        pil_img = Image.open(img)
+    elif isinstance(img, Image.Image):
+        pil_img = img
+    else:
+        arr = np.asarray(img)
+        if arr.ndim == 3 and arr.shape[2] == 1:
+            arr = arr[:, :, 0]
+        if arr.dtype != np.uint8:
+            arr = arr.astype(np.float64)
+            lo, hi = float(arr.min()), float(arr.max())
+            if hi > lo:
+                if lo >= 0.0:
+                    arr = (arr / hi) * 255.0
+                else:
+                    arr = ((arr - lo) / (hi - lo)) * 255.0
+            else:
+                arr = np.zeros_like(arr)
+            arr = np.clip(arr, 0, 255).astype(np.uint8)
+        pil_img = Image.fromarray(arr)
+
+    buf = io.BytesIO()
+    pil_img.save(buf, format="PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    _emit(str(title), "data:image/png;base64," + b64)
+
+del __emit_image
+`,
+      { globals: namespace },
+    );
 
     try {
       await pyodide.runPythonAsync(entryFile.code, {
