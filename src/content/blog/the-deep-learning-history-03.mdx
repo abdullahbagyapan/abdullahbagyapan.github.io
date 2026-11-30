@@ -1,0 +1,584 @@
+---
+title: "LeNet-5 & Convolutional Neural Networks: Teaching Machines to See"
+description: "Part 4 of the Deep Learning From Scratch series: how Yann LeCun solved the MLP's spatial blindness with local filters, weight sharing, and subsampling—building 2D convolutions and LeNet-5 from scratch in NumPy."
+date: 2026-11-30
+tags: ["deep-learning", "machine-learning", "convolutional-neural-network", "computer-vision"]
+---
+
+import cnnVideo from "../../assets/blog/cnn.mp4";
+import edgeImageUrl from "../../assets/blog/image.png?url";
+
+*Welcome to Part 4 of our **Deep Learning From Scratch** series. In Part 3, we cracked XOR with a Multilayer Perceptron and backpropagation—only to watch dense networks choke the moment we handed them an image. Today we see how Yann LeCun redesigned neural wiring around 2D geometry, creating the blueprint for modern computer vision.*
+
+---
+
+In 1989, deep inside Bell Labs, Yann LeCun faced a stubbornly practical problem: the U.S. Postal Service needed a machine that could read messy handwritten ZIP codes off moving envelopes.
+
+Backpropagation was only three years old, and standard Multilayer Perceptrons (MLPs) were already hitting a wall on visual tasks. Hand an MLP a modest $100 \times 100$ grayscale photo, and the very first thing it does is flatten that 2D grid into a 10,000-element 1D list. That single operation breaks vision in two ways:
+
+1. **Parameter explosion:** Connecting 10,000 input pixels to a single hidden layer of 1,000 neurons demands **10 million weights** in layer one alone. Scale up to a $256 \times 256$ RGB image, and a single dense layer balloons to nearly 200 million parameters—far too many to learn without memorizing noise.
+2. **Spatial blindness:** An MLP has no concept of "next to." It treats two adjacent pixels forming the curve of a handwritten `8` no differently than two pixels on opposite corners of the page. Shift that `8` three pixels to the left, and it activates a completely different set of weights, forcing the network to relearn the digit from scratch at every coordinate.
+
+Between 1989 and 1998, LeCun and his collaborators solved both problems by throwing away dense connections in the early layers. Inspired by how cells in the biological visual cortex respond only to small patches of the visual field, they built the **Convolutional Neural Network (CNN)**—culminating in **LeNet-5 (1998)**, a 60,000-parameter network deployed commercially across the United States to read over 10% of all American bank checks.
+
+![LeNet-5 architecture showing progressive spatial downsampling and channel expansion from a 32x32 input to 10 digit classes](../../assets/blog/lenet5_architecture.svg)
+
+---
+
+## 1. Three Inductive Biases That Changed Vision
+
+Instead of asking a network to rediscover the rules of 2D space from scratch, a CNN bakes three structural assumptions—**inductive biases**—directly into its wiring.
+
+### Local Receptive Fields (Sliding Filters)
+
+An edge, corner, or brushstroke is a *local* pattern; you do not need to look at the bottom-right corner of an envelope to see a horizontal stroke in the top-left.
+
+Rather than connecting every hidden neuron to the entire image, a convolutional layer slides a tiny matrix of learnable weights—called a **kernel** or **filter** (for example, $5 \times 5$)—across the input image. At every position $(i, j)$, it computes a dot product between the kernel and the underlying pixel patch, adding a bias $b$:
+
+$$
+(I * K)(i, j) = \sum_{m=0}^{K_h - 1} \sum_{n=0}^{K_w - 1} I(i \cdot S + m,\; j \cdot S + n)\, K(m, n) + b
+$$
+
+*(Pedantic math note: deep learning frameworks technically compute **cross-correlation** rather than flipping the kernel for strict mathematical convolution. Because the kernel weights are learned from scratch, flipping them makes no difference—so the field simply calls it convolution.)*
+
+The 2D grid of scores produced by sliding one kernel across the image is called a **feature map**. If a kernel learns weights that respond to diagonal strokes, its feature map lights up bright wherever a diagonal stroke appears.
+
+### Weight Sharing
+
+Here is the trick that kills parameter explosion: **the exact same $5 \times 5$ kernel is reused at every single spatial location.**
+
+Instead of 10 million separate weights, one $5 \times 5$ feature detector costs just **25 weights and 1 bias**—whether the image is $32 \times 32$ or $4000 \times 3000$. Even better, weight sharing gives CNNs **translation equivariance**: if a handwritten `7` shifts right by four pixels, its activation on the feature map shifts right by four pixels too. Learn to recognize a curve once, and you recognize it everywhere.
+
+### Subsampling (Pooling)
+
+Once a convolutional layer has detected low-level features, exact pixel coordinates start getting in the way. Does it matter if the crossbar of a `7` sits at pixel row 9 instead of row 10? No.
+
+**Subsampling** (now called **pooling**) shrinks each feature map by summarizing small non-overlapping blocks—typically $2 \times 2$ windows—into a single number via averaging or taking the maximum. Halving both height and width cuts downstream compute by 4x and introduces **local translation invariance**: small shifts, tilts, and handwriting wobble get absorbed cleanly.
+
+For any convolutional or pooling layer with input width $W$, kernel size $K$, zero-padding $P$, and stride $S$, the output spatial dimension follows one compact rule:
+
+$$
+O = \left\lfloor \frac{W - K + 2P}{S} \right\rfloor + 1
+$$
+
+![How a 5x5 convolution kernel slides over a 2D input grid to produce a feature map, followed by 2x2 subsampling](../../assets/blog/conv_and_pool_mechanics.svg)
+
+---
+
+## 2. Anatomy of LeNet-5 (1998)
+
+In their landmark 1998 paper *"Gradient-Based Learning Applied to Document Recognition,"* Yann LeCun, Léon Bottou, Yoshua Bengio, and Patrick Haffner introduced **LeNet-5**—a 7-layer network (not counting the input) engineered to classify $32 \times 32$ grayscale characters.
+
+Watch the rhythm of the tensor shapes as an image travels from left to right. **Spatial resolution shrinks** ($32 \to 28 \to 14 \to 10 \to 5 \to 1$) while **channel depth expands** ($1 \to 6 \to 16 \to 120$). The network steadily trades away *where* raw pixels sit in exchange for *what* abstract shapes exist—moving from edges, to strokes and loops, to complete digits.
+
+| Layer | Type | Output Shape ($C \times H \times W$) | Kernel / Window | Stride | Role |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **Input** | Image | $1 \times 32 \times 32$ | — | — | $28 \times 28$ digit padded to $32 \times 32$ so corner strokes stay inside filters |
+| **C1** | Convolution | $6 \times 28 \times 28$ | $5 \times 5$ | 1 | Extracts 6 low-level feature maps (edges, corners) |
+| **S2** | Subsampling | $6 \times 14 \times 14$ | $2 \times 2$ | 2 | Halves spatial resolution via average pooling |
+| **C3** | Convolution | $16 \times 10 \times 10$ | $5 \times 5$ | 1 | Combines S2 maps into 16 higher-level curves and junctions |
+| **S4** | Subsampling | $16 \times 5 \times 5$ | $2 \times 2$ | 2 | Further compresses spatial dimensions |
+| **C5** | Convolution (FC) | $120 \times 1 \times 1$ | $5 \times 5$ | 1 | $5 \times 5$ kernel spans the entire S4 map, acting as a dense layer |
+| **F6** | Fully Connected | $84$ | — | — | Projects features into an 84-unit representation |
+| **Output** | RBF / Linear | $10$ | — | — | Outputs final class scores for digits `0`–`9` |
+
+Count the trainable parameters and the efficiency jumps off the page. With dense connections in `C3`, the entire 7-layer network contains just **61,706 parameters**—and nearly 80% of those sit in the dense `C5` layer at the very end. The first convolutional layer (`C1`) extracts six full $28 \times 28$ feature maps across the image using only **156 parameters**.
+
+### 1998 Original vs. Modern PyTorch LeNet-5
+
+If you read the original 1998 paper alongside a modern PyTorch tutorial, four historical quirks stand out:
+
+* **Scaled $\tanh$ activations:** Long before `ReLU` became standard, LeNet-5 used $f(z) = 1.7159 \tanh\bigl(\frac{2}{3} z\bigr)$, carefully tuned so that normalized inputs kept activations away from flat, saturated tails.
+* **Learnable pooling:** Rather than parameter-free `AvgPool2d` or `MaxPool2d`, layers `S2` and `S4` summed each $2 \times 2$ patch, multiplied by a learnable scalar coefficient, added a learnable bias, and applied $\tanh$.
+* **Sparse `C3` wiring:** To conserve 1990s compute and nudge filters to learn complementary features, each of `C3`'s 16 filters only connected to a fixed *subset* of `S2`'s 6 maps (trimming the original total to ~60,840 parameters).
+* **ASCII bitmap RBF output:** The 84 units in `F6` weren't arbitrary—they matched a $7 \times 12$ stylized pixel bitmap for every ASCII character. The output layer measured Euclidean Radial Basis Function (RBF) distance against those target bitmaps instead of using a linear projection + Softmax.
+
+### Seeing a CNN in Action
+
+Reading tensor dimensions in a table only takes you halfway—the fastest way to build intuition for how convolutional layers react to handwritten strokes is to draw a digit yourself and watch every feature map light up in 3D. Try Adam Harley's [Interactive 3D CNN Visualizer](https://adamharley.com/nn_vis/cnn/3d.html):
+
+<video
+  src={cnnVideo}
+  autoplay
+  loop
+  muted
+  playsinline
+  width="800"
+  height="400"
+  aria-label="3D CNN visualization showing a handwritten digit propagating through convolutional, pooling, and fully connected layers"
+/>
+
+---
+
+## 3. How Backpropagation Trains Shared Filters
+
+You might wonder whether sliding windows and shared weights break the backpropagation engine we built in Part 3.
+
+They don't—they actually make the chain rule even more elegant. Suppose a single $5 \times 5$ filter $K$ gets stamped across 784 locations in `C1`. On the backward pass, each of those 784 output positions receives an incoming error gradient $\frac{\partial L}{\partial Y(i, j)}$ and computes a local vote for how the kernel should adjust:
+
+$$
+\frac{\partial L}{\partial K(m, n)} = \sum_{i} \sum_{j} \frac{\partial L}{\partial Y(i, j)} \cdot I(i \cdot S + m,\; j \cdot S + n)
+$$
+
+Because every spatial position shares the exact same parameter $K(m, n)$, the multivariable chain rule simply **sums all 784 votes together**. Meanwhile, propagating the error backward to the input image $I$ scatters each output error back across the $5 \times 5$ patch that produced it—which turns out to be another convolution with the kernel rotated by $180^\circ$.
+
+No hand-crafted Sobel edge detectors. No manually engineered corner rules. You feed labeled digits in, run `loss.backward()`, and the filters *automatically* organize themselves into oriented edge detectors in `C1` and stroke detectors in `C3`.
+
+---
+
+## 4. Coding 2D Convolution and LeNet-5 From Scratch in NumPy
+
+Let's build every core piece of LeNet-5—`Conv2D` (including both the forward pass and the shared-weight backward pass), `AvgPool2D`, `Linear`, and LeCun's scaled `tanh`—in pure NumPy.
+
+```python
+import numpy as np
+
+
+def lecun_tanh(z: np.ndarray) -> np.ndarray:
+    """Original 1998 LeNet-5 scaled hyperbolic tangent activation."""
+    return 1.7159 * np.tanh((2.0 / 3.0) * z)
+
+
+class Conv2D:
+    def __init__(self, in_channels: int, out_channels: int, kernel_size: int, stride: int = 1, padding: int = 0, rng=None):
+        rng = rng or np.random.default_rng(42)
+        self.stride = stride
+        self.padding = padding
+        self.kernel_size = kernel_size
+
+        # Fan-in scaling keeps early activations in the active region of tanh
+        fan_in = in_channels * kernel_size * kernel_size
+        bound = 1.0 / np.sqrt(fan_in)
+        self.W = rng.uniform(-bound, bound, size=(out_channels, in_channels, kernel_size, kernel_size))
+        self.b = np.zeros(out_channels)
+        self.X_pad = None
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        """
+        X shape:   (N, C_in, H, W)
+        out shape: (N, C_out, H_out, W_out)
+        """
+        N, _, H, W = X.shape
+        K, S, P = self.kernel_size, self.stride, self.padding
+
+        H_out = (H + 2 * P - K) // S + 1
+        W_out = (W + 2 * P - K) // S + 1
+
+        self.X_pad = np.pad(X, ((0, 0), (0, 0), (P, P), (P, P)), mode="constant")
+        out = np.zeros((N, self.W.shape[0], H_out, W_out))
+
+        for i in range(H_out):
+            for j in range(W_out):
+                patch = self.X_pad[:, :, i * S : i * S + K, j * S : j * S + K]
+                out[:, :, i, j] = np.tensordot(patch, self.W, axes=([1, 2, 3], [1, 2, 3])) + self.b
+
+        return out
+
+    def backward(self, d_out: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Compute dX, dW (summed over all spatial locations), and db."""
+        _, _, H_out, W_out = d_out.shape
+        K, S, P = self.kernel_size, self.stride, self.padding
+
+        dW = np.zeros_like(self.W)
+        db = np.sum(d_out, axis=(0, 2, 3))
+        dX_pad = np.zeros_like(self.X_pad)
+
+        for i in range(H_out):
+            for j in range(W_out):
+                patch = self.X_pad[:, :, i * S : i * S + K, j * S : j * S + K]
+                dout_ij = d_out[:, :, i, j]  # (N, C_out)
+
+                # Shared weights accumulate gradients from every spatial position
+                dW += np.tensordot(dout_ij, patch, axes=([0], [0]))
+                dX_pad[:, :, i * S : i * S + K, j * S : j * S + K] += np.tensordot(
+                    dout_ij, self.W, axes=([1], [0])
+                )
+
+        dX = dX_pad[:, :, P:-P, P:-P] if P > 0 else dX_pad
+        return dX, dW, db
+
+    @property
+    def num_params(self) -> int:
+        return self.W.size + self.b.size
+
+
+class AvgPool2D:
+    def __init__(self, kernel_size: int = 2, stride: int = 2):
+        self.kernel_size = kernel_size
+        self.stride = stride
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        N, C, H, W = X.shape
+        K, S = self.kernel_size, self.stride
+        H_out = (H - K) // S + 1
+        W_out = (W - K) // S + 1
+
+        out = np.zeros((N, C, H_out, W_out))
+        for i in range(H_out):
+            for j in range(W_out):
+                patch = X[:, :, i * S : i * S + K, j * S : j * S + K]
+                out[:, :, i, j] = np.mean(patch, axis=(2, 3))
+        return out
+
+
+class Linear:
+    def __init__(self, in_features: int, out_features: int, rng=None):
+        rng = rng or np.random.default_rng(42)
+        bound = 1.0 / np.sqrt(in_features)
+        self.W = rng.uniform(-bound, bound, size=(in_features, out_features))
+        self.b = np.zeros(out_features)
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        return X @ self.W + self.b
+
+    @property
+    def num_params(self) -> int:
+        return self.W.size + self.b.size
+
+
+class LeNet5:
+    def __init__(self, num_classes: int = 10, seed: int = 42):
+        rng = np.random.default_rng(seed)
+        self.c1 = Conv2D(1, 6, kernel_size=5, stride=1, rng=rng)
+        self.s2 = AvgPool2D(kernel_size=2, stride=2)
+        self.c3 = Conv2D(6, 16, kernel_size=5, stride=1, rng=rng)
+        self.s4 = AvgPool2D(kernel_size=2, stride=2)
+        self.c5 = Conv2D(16, 120, kernel_size=5, stride=1, rng=rng)
+        self.f6 = Linear(120, 84, rng=rng)
+        self.out = Linear(84, num_classes, rng=rng)
+
+    def forward(self, X: np.ndarray, verbose: bool = False) -> np.ndarray:
+        stages = []
+        h = lecun_tanh(self.c1.forward(X)); stages.append(("C1 (Conv 5x5)", h.shape))
+        h = self.s2.forward(h);             stages.append(("S2 (AvgPool 2x2)", h.shape))
+        h = lecun_tanh(self.c3.forward(h)); stages.append(("C3 (Conv 5x5)", h.shape))
+        h = self.s4.forward(h);             stages.append(("S4 (AvgPool 2x2)", h.shape))
+        h = lecun_tanh(self.c5.forward(h)); stages.append(("C5 (Conv 5x5)", h.shape))
+
+        # Flatten (N, 120, 1, 1) -> (N, 120)
+        h = h.reshape(X.shape[0], -1)
+        h = lecun_tanh(self.f6.forward(h)); stages.append(("F6 (Linear)", h.shape))
+        logits = self.out.forward(h);       stages.append(("Output (Logits)", logits.shape))
+
+        if verbose:
+            print(f"{'Input':<18} -> {X.shape}")
+            for name, shape in stages:
+                print(f"{name:<18} -> {shape}")
+
+        return logits
+
+    @property
+    def num_params(self) -> int:
+        layers = (self.c1, self.c3, self.c5, self.f6, self.out)
+        return sum(layer.num_params for layer in layers)
+
+
+if __name__ == "__main__":
+    model = LeNet5(num_classes=10, seed=42)
+    dummy_batch = np.random.default_rng(0).normal(size=(4, 1, 32, 32))
+
+    logits = model.forward(dummy_batch, verbose=True)
+    print(f"\nTotal trainable parameters: {model.num_params:,}")
+
+    # Verify Conv2D backward pass shapes on C1
+    c1_out = model.c1.forward(dummy_batch)
+    dX, dW, db = model.c1.backward(np.ones_like(c1_out))
+    print(f"C1 backward shapes -> dX: {dX.shape}, dW: {dW.shape}, db: {db.shape}")
+```
+
+Run that script and you will see the exact spatial pyramid from the 1998 paper materialize line by line:
+
+```text
+Input              -> (4, 1, 32, 32)
+C1 (Conv 5x5)      -> (4, 6, 28, 28)
+S2 (AvgPool 2x2)   -> (4, 6, 14, 14)
+C3 (Conv 5x5)      -> (4, 16, 10, 10)
+S4 (AvgPool 2x2)   -> (4, 16, 5, 5)
+C5 (Conv 5x5)      -> (4, 120, 1, 1)
+F6 (Linear)        -> (4, 84)
+Output (Logits)    -> (4, 10)
+
+Total trainable parameters: 61,706
+C1 backward shapes -> dX: (4, 1, 32, 32), dW: (6, 1, 5, 5), db: (6,)
+```
+
+Notice how `Conv2D.forward` and `Conv2D.backward` take fewer than 35 lines combined. Production frameworks like PyTorch and cuDNN don't change the underlying math—they simply unroll those nested `for` loops into a single giant matrix multiply (`im2col` + GEMM) and execute it in parallel across thousands of GPU cores.
+
+---
+
+## 5. The Fourteen-Year Wait—and the Next Wall
+
+LeNet-5 worked in production, reading millions of checks a day. Yet for more than a decade after 1998, CNNs sat on the sidelines of computer vision.
+
+Why? Because of hardware and data, not ideas. Scaling LeNet-5 from $32 \times 32$ grayscale digits to $224 \times 224$ full-color photographs of thousands of real-world objects would have taken months on late-1990s CPUs, and no dataset large enough to prevent overfitting existed. Throughout the 2000s, hand-engineered feature pipelines like SIFT and HOG paired with Support Vector Machines dominated the field.
+
+Then came **2012**. Alex Krizhevsky, Ilya Sutskever, and Geoffrey Hinton took LeNet-5's exact `Conv -> Pool -> Conv -> Pool -> FC` template, swapped $\tanh$ for `ReLU`, added Dropout, scaled it onto two consumer NVIDIA gaming GPUs, and trained **AlexNet** on 1.2 million ImageNet photos. It smashed the top-5 error rate by over 10 percentage points and ended the Second AI Winter overnight.
+
+Yet even as CNNs conquered **space**, another universe of data remained locked out: **time**.
+
+An image has fixed width and height; a sentence, an audio clip, or a stock chart stretches out to arbitrary length, where a word spoken thirty seconds ago can invert the entire meaning of the word arriving right now. Fixed sliding windows struggle to carry long-term memory across open-ended sequences.
+
+In **Part 5**, we leave 2D pixel grids behind and wire neurons back into themselves—exploring **Recurrent Neural Networks** and the gated memory conveyor belt of the **LSTM**.
+
+---
+
+## 6. Try It Yourself
+
+Edit the code below and click **[run]** to execute real Python + NumPy right in your browser. Inspect the full **LeNet-5** spatial pyramid and parameter budget, run Sobel **Edge Filters** on `image.png`, or run a finite-difference **Grad Check** on `Conv2D.backward`.
+
+export const lenetModuleCode = `import time
+import numpy as np
+
+
+def lecun_tanh(z: np.ndarray) -> np.ndarray:
+    """Original 1998 LeNet-5 scaled hyperbolic tangent activation."""
+    return 1.7159 * np.tanh((2.0 / 3.0) * z)
+
+
+class Conv2D:
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        kernel_size: int,
+        stride: int = 1,
+        padding: int = 0,
+        rng=None,
+    ):
+        rng = rng or np.random.default_rng(42)
+        self.stride = stride
+        self.padding = padding
+        self.kernel_size = kernel_size
+
+        fan_in = in_channels * kernel_size * kernel_size
+        bound = 1.0 / np.sqrt(fan_in)
+        self.W = rng.uniform(-bound, bound, size=(out_channels, in_channels, kernel_size, kernel_size))
+        self.b = np.zeros(out_channels)
+        self.X_pad = None
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        N, _, H, W = X.shape
+        K, S, P = self.kernel_size, self.stride, self.padding
+
+        H_out = (H + 2 * P - K) // S + 1
+        W_out = (W + 2 * P - K) // S + 1
+
+        self.X_pad = np.pad(X, ((0, 0), (0, 0), (P, P), (P, P)), mode="constant")
+        out = np.zeros((N, self.W.shape[0], H_out, W_out))
+
+        # Vectorized over spatial grid (K x K kernel steps) for fast image filtering
+        for m in range(K):
+            for n in range(K):
+                patch = self.X_pad[:, :, m : m + H_out * S : S, n : n + W_out * S : S]
+                out += np.tensordot(patch, self.W[:, :, m, n], axes=([1], [1])).transpose(0, 3, 1, 2)
+
+        return out + self.b[None, :, None, None]
+
+    def backward(self, d_out: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        _, _, H_out, W_out = d_out.shape
+        K, S, P = self.kernel_size, self.stride, self.padding
+
+        dW = np.zeros_like(self.W)
+        db = np.sum(d_out, axis=(0, 2, 3))
+        dX_pad = np.zeros_like(self.X_pad)
+
+        for m in range(K):
+            for n in range(K):
+                patch = self.X_pad[:, :, m : m + H_out * S : S, n : n + W_out * S : S]
+                dW[:, :, m, n] = np.tensordot(d_out, patch, axes=([0, 2, 3], [0, 2, 3]))
+                dX_pad[:, :, m : m + H_out * S : S, n : n + W_out * S : S] += np.tensordot(
+                    d_out, self.W[:, :, m, n], axes=([1], [0])
+                ).transpose(0, 3, 1, 2)
+
+        dX = dX_pad[:, :, P:-P, P:-P] if P > 0 else dX_pad
+        return dX, dW, db
+
+    @property
+    def num_params(self) -> int:
+        return self.W.size + self.b.size
+
+
+class AvgPool2D:
+    def __init__(self, kernel_size: int = 2, stride: int = 2):
+        self.kernel_size = kernel_size
+        self.stride = stride
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        N, C, H, W = X.shape
+        K, S = self.kernel_size, self.stride
+        H_out = (H - K) // S + 1
+        W_out = (W - K) // S + 1
+
+        out = np.zeros((N, C, H_out, W_out))
+        for i in range(H_out):
+            for j in range(W_out):
+                patch = X[:, :, i * S : i * S + K, j * S : j * S + K]
+                out[:, :, i, j] = np.mean(patch, axis=(2, 3))
+        return out
+
+
+class Linear:
+    def __init__(self, in_features: int, out_features: int, rng=None):
+        rng = rng or np.random.default_rng(42)
+        bound = 1.0 / np.sqrt(in_features)
+        self.W = rng.uniform(-bound, bound, size=(in_features, out_features))
+        self.b = np.zeros(out_features)
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        return X @ self.W + self.b
+
+    @property
+    def num_params(self) -> int:
+        return self.W.size + self.b.size
+
+
+class LeNet5:
+    def __init__(self, num_classes: int = 10, seed: int = 42, delay: float = 0.2):
+        rng = np.random.default_rng(seed)
+        self.delay = delay
+        self.c1 = Conv2D(1, 6, kernel_size=5, stride=1, rng=rng)
+        self.s2 = AvgPool2D(kernel_size=2, stride=2)
+        self.c3 = Conv2D(6, 16, kernel_size=5, stride=1, rng=rng)
+        self.s4 = AvgPool2D(kernel_size=2, stride=2)
+        self.c5 = Conv2D(16, 120, kernel_size=5, stride=1, rng=rng)
+        self.f6 = Linear(120, 84, rng=rng)
+        self.out = Linear(84, num_classes, rng=rng)
+
+    def forward(self, X: np.ndarray, verbose: bool = False) -> np.ndarray:
+        def log(label: str, shape: tuple[int, ...]) -> None:
+            if verbose:
+                print(f"{label:<18} -> {shape}")
+                if self.delay > 0:
+                    time.sleep(self.delay)
+
+        log("Input", X.shape)
+        h = lecun_tanh(self.c1.forward(X)); log("C1 (Conv 5x5)", h.shape)
+        h = self.s2.forward(h);             log("S2 (AvgPool 2x2)", h.shape)
+        h = lecun_tanh(self.c3.forward(h)); log("C3 (Conv 5x5)", h.shape)
+        h = self.s4.forward(h);             log("S4 (AvgPool 2x2)", h.shape)
+        h = lecun_tanh(self.c5.forward(h)); log("C5 (Conv 5x5)", h.shape)
+
+        h = h.reshape(X.shape[0], -1)
+        h = lecun_tanh(self.f6.forward(h)); log("F6 (Linear)", h.shape)
+        logits = self.out.forward(h);       log("Output (Logits)", logits.shape)
+        return logits
+
+    def param_breakdown(self) -> list[tuple[str, int]]:
+        return [
+            ("C1", self.c1.num_params),
+            ("C3", self.c3.num_params),
+            ("C5", self.c5.num_params),
+            ("F6", self.f6.num_params),
+            ("Output", self.out.num_params),
+        ]
+
+    @property
+    def num_params(self) -> int:
+        return sum(count for _, count in self.param_breakdown())`;
+
+export const lenetMainCode = `import numpy as np
+from lenet5 import LeNet5
+
+model = LeNet5(num_classes=10, seed=42, delay=0.2)
+dummy_batch = np.random.default_rng(0).normal(size=(4, 1, 32, 32))
+
+logits = model.forward(dummy_batch, verbose=True)
+
+print("\\nParameter breakdown:")
+for name, count in model.param_breakdown():
+    pct = 100.0 * count / model.num_params
+    print(f"  {name:<8} {count:>6,} ({pct:4.1f}%)")
+print(f"  {'Total':<8} {model.num_params:>6,}")
+
+c1_out = model.c1.forward(dummy_batch)
+dX, dW, db = model.c1.backward(np.ones_like(c1_out))
+print(f"\\nC1 backward shapes -> dX: {dX.shape}, dW: {dW.shape}, db: {db.shape}")`;
+
+export const edgeFilterMainCode = `import numpy as np
+from PIL import Image
+from lenet5 import Conv2D
+
+# Load image.png from workspace and convert to grayscale tensor (1, 1, H, W)
+orig = Image.open("image.png").convert("RGB")
+gray = np.asarray(orig.convert("L"), dtype=np.float64) / 255.0
+X = gray[None, None, :, :]
+
+# Configure a 2-channel 3x3 Conv2D layer with Sobel edge kernels
+conv = Conv2D(in_channels=1, out_channels=2, kernel_size=3, stride=1, padding=1)
+conv.W[0, 0] = np.array([
+    [-1, 0, 1],
+    [-2, 0, 2],
+    [-1, 0, 1],
+])  # Vertical edges (Gx)
+conv.W[1, 0] = np.array([
+    [-1, -2, -1],
+    [ 0,  0,  0],
+    [ 1,  2,  1],
+])  # Horizontal edges (Gy)
+
+fmaps = conv.forward(X)
+gx = fmaps[0, 0]
+gy = fmaps[0, 1]
+edges = np.sqrt(gx ** 2 + gy ** 2)
+
+print(f"Input image : {orig.size[0]}x{orig.size[1]} RGB -> tensor {X.shape}")
+print(f"Feature maps: {fmaps.shape} (Gx, Gy)")
+print(f"Edge range  : min={edges.min():.3f}, max={edges.max():.3f}")
+
+show_image(orig, "Original (image.png)")
+show_image(np.abs(gx), "Vertical Edges (Gx)")
+show_image(np.abs(gy), "Horizontal Edges (Gy)")
+show_image(edges, "Combined Edges")`;
+
+export const gradCheckMainCode = `import numpy as np
+from lenet5 import Conv2D
+
+rng = np.random.default_rng(7)
+X = rng.normal(size=(2, 2, 6, 6))
+conv = Conv2D(in_channels=2, out_channels=3, kernel_size=3, stride=1, padding=1, rng=rng)
+
+out = conv.forward(X)
+upstream = rng.normal(size=out.shape)
+dX, dW, db = conv.backward(upstream)
+
+def numerical_grad(arr: np.ndarray, eps: float = 1e-6) -> np.ndarray:
+    grad = np.zeros_like(arr)
+    for idx in np.ndindex(arr.shape):
+        orig = arr[idx]
+        arr[idx] = orig + eps
+        loss_plus = np.sum(conv.forward(X) * upstream)
+        arr[idx] = orig - eps
+        loss_minus = np.sum(conv.forward(X) * upstream)
+        arr[idx] = orig
+        grad[idx] = (loss_plus - loss_minus) / (2.0 * eps)
+    return grad
+
+err_W = np.max(np.abs(dW - numerical_grad(conv.W)))
+err_b = np.max(np.abs(db - numerical_grad(conv.b)))
+err_X = np.max(np.abs(dX - numerical_grad(X)))
+
+print("Finite-difference gradient check (padding=1):")
+print(f"  max |dW_analytic - dW_numeric| = {err_W:.2e}")
+print(f"  max |db_analytic - db_numeric| = {err_b:.2e}")
+print(f"  max |dX_analytic - dX_numeric| = {err_X:.2e}")
+print("Status:", "PASS" if max(err_W, err_b, err_X) < 1e-7 else "FAIL")`;
+
+<PythonRunner
+  title="lenet5"
+  entrypoint="main.py"
+  packages={["numpy"]}
+  files={[
+    { name: "main.py", code: lenetMainCode },
+    { name: "lenet5.py", code: lenetModuleCode },
+  ]}
+  presets={[
+    { label: "LeNet-5", code: lenetMainCode },
+    {
+      label: "Edge Filter",
+      code: edgeFilterMainCode,
+      assets: [{ name: "image.png", src: edgeImageUrl }],
+      previewAsset: "image.png",
+    },
+    { label: "Grad Check", code: gradCheckMainCode },
+  ]}
+/>
