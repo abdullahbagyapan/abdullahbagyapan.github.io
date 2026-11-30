@@ -229,6 +229,11 @@ h1, h2, h3, h4, h5, h6 {
 .prose .table-scroll thead th {
   text-align: center !important;
   vertical-align: middle;
+  line-height: 1.4;
+}
+
+.prose .table-scroll .katex {
+  white-space: nowrap;
 }
 
 .prose .table-scroll :is(th, td):first-child {
