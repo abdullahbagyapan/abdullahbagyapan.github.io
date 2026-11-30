@@ -226,11 +226,16 @@ h1, h2, h3, h4, h5, h6 {
   vertical-align: top;
 }
 
+.prose .table-scroll thead th {
+  text-align: center !important;
+  vertical-align: middle;
+}
+
 .prose .table-scroll :is(th, td):first-child {
   white-space: nowrap;
 }
 
-.prose img {
+.prose :is(img, video) {
   margin-inline: auto;
   border-radius: 0.5rem;
   border: 1px solid var(--color-border);
