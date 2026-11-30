@@ -27,11 +27,6 @@ const otherTags = allTags.filter((t) => t !== tag);
   <TerminalHeader command={`grep -rli "${tag}" ./posts/*`} class="mb-4" />
 
   <div class="font-mono text-sm text-muted-foreground mb-8">
-    <span class="terminal-prompt">$</span>
-    <span class="terminal-command ml-2">grep -c "{tag}" ./posts/* | grep -v ":0$" | wc -l</span>
-    <p class="mt-2">
-      {posts.length} post{posts.length !== 1 ? 's' : ''} tagged with <span class="text-primary">#{tag}</span>
-    </p>
   </div>
 
   <div class="grid gap-4 mb-10">
