@@ -73,7 +73,7 @@ Think of each hidden neuron as an independent scout drawing its own straight lin
 * **$h_2$** draws a line that activates whenever *not both* inputs are `1` (a `NAND` gate).
 * **The output neuron ($\hat{y}$)** never looks at $x_1$ or $x_2$ directly. It only looks at $(h_1, h_2)$ and fires when *both* scouts agree (an `AND` gate).
 
-| $x_1$ | $x_2$ | $h_1$ (`OR`) | $h_2$ (`NAND`) | $\hat{y}$ (`AND` of $h_1, h_2$) |
+| $x_1$ | $x_2$ | $h_1$<br /><span class="whitespace-nowrap">(`OR`)</span> | $h_2$<br /><span class="whitespace-nowrap">(`NAND`)</span> | $\hat{y}$<br /><span class="whitespace-nowrap">(`AND` of $h_1, h_2$)</span> |
 | :---: | :---: | :---: | :---: | :---: |
 | 0 | 0 | 0 | 1 | **0** |
 | 0 | 1 | 1 | 1 | **1** |

@@ -97,11 +97,11 @@ Here, $\eta$ (eta) is the **learning rate**—a small positive number controllin
 
 Because $y$ and $\hat{y}$ can only be `0` or `1`, the error term $(y - \hat{y})$ has only three possible values:
 
-| True Label ($y$) | Prediction ($\hat{y}$) | Error ($y - \hat{y}$) | What the Update Does |
-| --- | --- | --- | --- |
+| True Label<br />$(y)$ | Prediction<br />$(\hat{y})$ | Error<br />$(y - \hat{y})$ | What the Update Does |
+| :---: | :---: | :---: | :--- |
 | `1` or `0` | Matches $y$ | `0` | **Do nothing.** The boundary is already on the right side. |
-| `1` | `0` (False Negative) | `+1` | **Add $\eta \mathbf{x}$ to $\mathbf{w}$ and $+\eta$ to $b$.** Pulls the score $z$ *up*, tilting the line so $\mathbf{x}$ falls on the `1` side. |
-| `0` | `1` (False Positive) | `-1` | **Subtract $\eta \mathbf{x}$ from $\mathbf{w}$ and $-\eta$ from $b$.** Pushes the score $z$ *down*, tilting the line away from $\mathbf{x}$. |
+| `1` | `0`<br /><span class="whitespace-nowrap">(False Negative)</span> | `+1` | **Add $\eta \mathbf{x}$ to $\mathbf{w}$ and $+\eta$ to $b$.** Pulls the score $z$ *up*, tilting the line so $\mathbf{x}$ falls on the `1` side. |
+| `0` | `1`<br /><span class="whitespace-nowrap">(False Positive)</span> | `-1` | **Subtract $\eta \mathbf{x}$ from $\mathbf{w}$ and $-\eta$ to $b$.** Pushes the score $z$ *down*, tilting the line away from $\mathbf{x}$. |
 
 Notice how physical this rule is. In the 1958 Mark I machine, that error signal literally switched on small electric motors attached to the potentiometers, physically twisting the knobs clockwise or counterclockwise until the misclassified card crossed to the right side of the boundary.
 

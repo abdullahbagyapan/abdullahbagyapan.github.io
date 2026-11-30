@@ -71,14 +71,14 @@ In their landmark 1998 paper *"Gradient-Based Learning Applied to Document Recog
 
 Watch the rhythm of the tensor shapes as an image travels from left to right. **Spatial resolution shrinks** ($32 \to 28 \to 14 \to 10 \to 5 \to 1$) while **channel depth expands** ($1 \to 6 \to 16 \to 120$). The network steadily trades away *where* raw pixels sit in exchange for *what* abstract shapes exist—moving from edges, to strokes and loops, to complete digits.
 
-| Layer | Type | Output Shape ($C \times H \times W$) | Kernel / Window | Stride | Role |
+| Layer | Type | Output Shape<br />$(C \times H \times W)$ | Kernel /<br />Window | Stride | Role |
 | :--- | :--- | :---: | :---: | :---: | :--- |
 | **Input** | Image | $1 \times 32 \times 32$ | — | — | $28 \times 28$ digit padded to $32 \times 32$ so corner strokes stay inside filters |
 | **C1** | Convolution | $6 \times 28 \times 28$ | $5 \times 5$ | 1 | Extracts 6 low-level feature maps (edges, corners) |
 | **S2** | Subsampling | $6 \times 14 \times 14$ | $2 \times 2$ | 2 | Halves spatial resolution via average pooling |
 | **C3** | Convolution | $16 \times 10 \times 10$ | $5 \times 5$ | 1 | Combines S2 maps into 16 higher-level curves and junctions |
 | **S4** | Subsampling | $16 \times 5 \times 5$ | $2 \times 2$ | 2 | Further compresses spatial dimensions |
-| **C5** | Convolution (FC) | $120 \times 1 \times 1$ | $5 \times 5$ | 1 | $5 \times 5$ kernel spans the entire S4 map, acting as a dense layer |
+| **C5** | Convolution<br />(FC) | $120 \times 1 \times 1$ | $5 \times 5$ | 1 | $5 \times 5$ kernel spans the entire S4 map, acting as a dense layer |
 | **F6** | Fully Connected | $84$ | — | — | Projects features into an 84-unit representation |
 | **Output** | RBF / Linear | $10$ | — | — | Outputs final class scores for digits `0`–`9` |
 
