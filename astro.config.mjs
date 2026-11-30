@@ -43,13 +43,28 @@ const katexPlugin = defineHastPlugin({
   ],
 });
 
+const tableScrollPlugin = defineHastPlugin({
+  name: 'table-scroll',
+  element: {
+    filter: ['table'],
+    visit(node, ctx) {
+      ctx.wrapNode(node, {
+        type: 'element',
+        tagName: 'div',
+        properties: { className: ['table-scroll'], tabIndex: 0 },
+        children: [],
+      });
+    },
+  },
+});
+
 export default defineConfig({
   site: 'https://abdullahbagyapan.com',
   integrations: [mdx()],
   markdown: {
     processor: satteri({
       features: { math: true },
-      hastPlugins: [katexPlugin],
+      hastPlugins: [katexPlugin, tableScrollPlugin],
     }),
   },
   vite: {

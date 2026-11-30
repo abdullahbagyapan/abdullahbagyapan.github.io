@@ -179,6 +179,57 @@ h1, h2, h3, h4, h5, h6 {
   padding: 0.5rem 0;
 }
 
+.prose .table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 1.75em 0;
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  background-color: color-mix(in srgb, var(--color-background) 45%, transparent);
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
+}
+
+.prose .table-scroll::-webkit-scrollbar {
+  display: block;
+  height: 6px;
+}
+
+.prose .table-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.prose .table-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--color-border);
+  border-radius: 9999px;
+}
+
+.prose .table-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--color-muted-foreground);
+}
+
+.prose .table-scroll table {
+  width: 100%;
+  min-width: 36rem;
+  margin: 0;
+  border-collapse: collapse;
+}
+
+.prose .table-scroll thead {
+  background-color: color-mix(in srgb, var(--color-secondary) 55%, transparent);
+}
+
+.prose .table-scroll :is(th, td) {
+  padding: 0.75rem 0.875rem;
+  vertical-align: top;
+}
+
+.prose .table-scroll :is(th, td):first-child {
+  white-space: nowrap;
+}
+
 .prose img {
   margin-inline: auto;
   border-radius: 0.5rem;
