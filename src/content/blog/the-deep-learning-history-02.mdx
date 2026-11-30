@@ -1,0 +1,374 @@
+---
+title: "Multilayer Perceptrons & Backpropagation: Teaching Networks to Bend Space"
+description: "Part 3 of the Deep Learning From Scratch series: how hidden layers, smooth activations, and the chain rule ended the First AI Winter—with a complete NumPy MLP that solves XOR from scratch."
+date: 2026-11-30
+tags: ["deep-learning", "machine-learning", "multilayer-perceptron", "backpropagation"]
+---
+
+
+*Welcome to Part 3 of our **Deep Learning From Scratch** series. In Part 2, we built Frank Rosenblatt's 1958 Perceptron and watched it hit a brick wall on XOR. Today we knock that wall down—using a layer of hidden neurons and the calculus engine that still powers every frontier AI model.*
+
+---
+
+At the end of Part 2, our 30-line Perceptron was stuck. Hand it an `AND` gate or an `OR` gate, and it converged in six epochs. Flip one label to turn the task into **XOR**, and its decision boundary thrashed back and forth forever.
+
+That failure wasn't a bug. As Marvin Minsky and Seymour Papert proved in 1969, a single Perceptron faces two fatal barriers:
+
+1. **The Linear Wall:** One neuron can only draw one straight cut. XOR's `1`s sit on opposite diagonal corners, so no single straight line can separate them.
+2. **The Cliff Wall:** Even if you stack neurons into layers to make multiple cuts, the Perceptron's Heaviside step function jumps abruptly from `0` to `1`. Its slope is zero everywhere else and undefined at the jump—leaving no smooth signal to tell hidden weights how to improve.
+
+For over a decade, that **credit assignment problem**—figuring out how much each buried, hidden weight contributed to a mistake at the final output—kept neural networks frozen in the First AI Winter.
+
+In 1986, David Rumelhart, Geoffrey Hinton, and Ronald Williams popularized the breakthrough that thawed the field: combining **Multilayer Perceptrons (MLPs)** with smooth activations and **backpropagation**.
+
+![Multilayer Perceptron architecture showing input, hidden, and output layers with forward pass and backpropagation](../../assets/blog/mlp_architecture.svg)
+
+---
+
+## 1. Breaking the Cliff Wall: Why Smooth Non-Linearities Matter
+
+First, a subtle trap. Suppose you try to build a deeper network by stacking two Perceptron weighted sums directly on top of each other without an activation function in between:
+
+$$
+\mathbf{h} = \mathbf{W}^{[1]}\mathbf{x} + \mathbf{b}^{[1]}
+$$
+
+$$
+\hat{y} = \mathbf{W}^{[2]}\mathbf{h} + \mathbf{b}^{[2]}
+$$
+
+Substitute the first line into the second:
+
+$$
+\hat{y} = \mathbf{W}^{[2]}(\mathbf{W}^{[1]}\mathbf{x} + \mathbf{b}^{[1]}) + \mathbf{b}^{[2]} = (\mathbf{W}^{[2]}\mathbf{W}^{[1]})\mathbf{x} + (\mathbf{W}^{[2]}\mathbf{b}^{[1]} + \mathbf{b}^{[2]})
+$$
+
+Multiply two matrices together and you just get another matrix. Stack a hundred purely linear layers and the entire network collapses mathematically into a single straight line—no more expressive than Rosenblatt's 1958 neuron.
+
+To bend decision boundaries *and* learn via calculus, every hidden layer needs an activation function that is both **non-linear** (so layers don't collapse) and **smoothly differentiable** (so tiny nudges to a weight produce measurable nudges at the output).
+
+In 1986, the standard replacement for the step cliff was the **sigmoid** function, which smoothly squashes any real number into a value between `0` and `1`:
+
+$$
+\sigma(z) = \frac{1}{1 + e^{-z}}
+$$
+
+Sigmoid turns the sharp cliff into a gentle S-curve—and its derivative happens to be remarkably clean:
+
+$$
+\sigma'(z) = \sigma(z)\bigl(1 - \sigma(z)\bigr)
+$$
+
+Once a neuron computes its forward activation $a = \sigma(z)$, its local slope is simply $a(1 - a)$. *(Modern deep networks usually swap sigmoid for **ReLU** or **GELU** inside deep hidden stacks to avoid shrinking gradients, which we'll revisit at the end of this post—but for a compact 2-layer network, sigmoid makes every step of the math transparent.)*
+
+---
+
+## 2. Breaking the Linear Wall: How Hidden Layers Warp Space
+
+Put one hidden layer with just **two neurons** ($h_1$ and $h_2$) between the inputs and the output, and XOR stops being impossible.
+
+Think of each hidden neuron as an independent scout drawing its own straight line across the $(x_1, x_2)$ plane:
+
+* **$h_1$** draws a line that activates whenever *at least one* input is `1` (an `OR` gate).
+* **$h_2$** draws a line that activates whenever *not both* inputs are `1` (a `NAND` gate).
+* **The output neuron ($\hat{y}$)** never looks at $x_1$ or $x_2$ directly. It only looks at $(h_1, h_2)$ and fires when *both* scouts agree (an `AND` gate).
+
+| $x_1$ | $x_2$ | $h_1$ (`OR`) | $h_2$ (`NAND`) | $\hat{y}$ (`AND` of $h_1, h_2$) |
+| :---: | :---: | :---: | :---: | :---: |
+| 0 | 0 | 0 | 1 | **0** |
+| 0 | 1 | 1 | 1 | **1** |
+| 1 | 0 | 1 | 1 | **1** |
+| 1 | 1 | 1 | 0 | **0** |
+
+Look closely at the middle two columns. In the original input plane, the two `1` points—`(0, 1)` and `(1, 0)`—were stranded on opposite diagonal corners. After passing through the hidden layer, both of them land on the exact same hidden coordinates: `(1, 1)`.
+
+Geometrically, the hidden layer **warped the coordinate grid**, folding the two `1` examples together while pushing `(0, 0)` and `(1, 1)` off to the sides. Once the points are rearranged in hidden space, the output neuron slices them apart effortlessly with a single straight line.
+
+That geometric trick is the core mechanism behind all of deep learning—from XOR all the way up to billion-parameter Transformers: **hidden layers bend and stretch input space until the final layer can cut the answer apart with a straight line.**
+
+---
+
+## 3. Backpropagation: Assigning Blame with the Chain Rule
+
+Knowing that a clever combination of `OR`, `NAND`, and `AND` solves XOR is nice, but hand-designing weights defeats the entire point of machine learning. The network needs to discover those weights on its own.
+
+Because our output $\hat{y}$ is now a smooth probability between `0` and `1` instead of a hard binary flip, we replace error counting with a smooth **loss function** that scores how wrong the network is. For binary classification, we use **Binary Cross-Entropy (BCE)**:
+
+$$
+L = -\frac{1}{m} \sum_{i=1}^{m} \Bigl[ y_i \log(\hat{y}_i) + (1 - y_i)\log(1 - \hat{y}_i) \Bigr]
+$$
+
+When the network predicts `0.99` and the true label is `1`, the loss is near zero. When it confidently predicts `0.01` for a `1`, the loss spikes sharply.
+
+Picture this loss $L$ as a hilly terrain where every axis is one weight or bias in the network. Training means walking downhill toward the lowest valley using **gradient descent**: measure the slope $\frac{\partial L}{\partial w}$ for each parameter and take a small step in the opposite direction:
+
+$$
+w \leftarrow w - \eta \frac{\partial L}{\partial w}
+$$
+
+**Backpropagation** is simply an efficient bookkeeping strategy for computing every single one of those slopes using the **chain rule of calculus**, moving backward from the loss to the first layer:
+
+$$
+\frac{\partial L}{\partial w} = \frac{\partial L}{\partial \hat{y}} \cdot \frac{\partial \hat{y}}{\partial z} \cdot \frac{\partial z}{\partial w}
+$$
+
+Instead of recomputing derivatives from scratch for every weight, each layer receives an error signal from the layer ahead of it, uses it to update its own weights, and passes a scaled version of that blame backward to the layer behind it.
+
+For our 2-layer MLP (`Input -> Hidden -> Output`), the entire backward pass boils down to four vectorized steps:
+
+1. **Output error ($d\mathbf{Z}^{[2]}$):** When you differentiate Binary Cross-Entropy paired with a sigmoid output, the ugly fractions cancel out into the cleanest equation in deep learning:
+
+$$
+d\mathbf{Z}^{[2]} = \hat{\mathbf{y}} - \mathbf{y}
+$$
+
+2. **Output layer gradients:** How much did each weight in $\mathbf{W}^{[2]}$ contribute? Multiply the error by the hidden activations $\mathbf{A}^{[1]}$ that fed into it:
+
+$$
+d\mathbf{W}^{[2]} = \frac{1}{m} (\mathbf{A}^{[1]})^T d\mathbf{Z}^{[2]}, \qquad d\mathbf{b}^{[2]} = \frac{1}{m} \sum d\mathbf{Z}^{[2]}
+$$
+
+3. **Propagate blame into the hidden layer ($d\mathbf{Z}^{[1]}$):** Send the output error backward across the connections $\mathbf{W}^{[2]}$, then multiply element-by-element ($\odot$) by the sigmoid slope $\mathbf{A}^{[1]}(1 - \mathbf{A}^{[1]})$ of the hidden neurons:
+
+$$
+d\mathbf{Z}^{[1]} = \bigl(d\mathbf{Z}^{[2]} (\mathbf{W}^{[2]})^T\bigr) \odot \mathbf{A}^{[1]}(1 - \mathbf{A}^{[1]})
+$$
+
+4. **Hidden layer gradients:** Multiply that hidden error by the original inputs $\mathbf{X}$:
+
+$$
+d\mathbf{W}^{[1]} = \frac{1}{m} \mathbf{X}^T d\mathbf{Z}^{[1]}, \qquad d\mathbf{b}^{[1]} = \frac{1}{m} \sum d\mathbf{Z}^{[1]}
+$$
+
+Read step 3 again—it is the heart of the algorithm. If a hidden neuron had a huge weight connecting it to a wrong output, it receives a large share of the blame. If its weight was near zero, it gets left alone. And if its activation was already saturated flat near `0` or `1`, its local slope $a(1 - a)$ dampens the update.
+
+---
+
+## 4. Coding an MLP From Scratch in NumPy
+
+Before we write the code, notice one crucial difference from Part 2's Perceptron: **we cannot initialize an MLP's weights to all zeros.**
+
+If both hidden neurons $h_1$ and $h_2$ start with identical zero weights, they compute the exact same output on the forward pass, receive the exact same gradient on the backward pass, and stay identical twins forever. Initializing weights with small random numbers breaks that symmetry so each neuron is free to carve its own distinct line across space.
+
+```python
+import numpy as np
+
+
+def sigmoid(z: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-z))
+
+
+class MLP:
+    def __init__(self, input_dim: int, hidden_dim: int, learning_rate: float = 1.0, seed: int = 42):
+        rng = np.random.default_rng(seed)
+        self.lr = learning_rate
+
+        # Random initialization breaks symmetry between hidden neurons
+        self.W1 = rng.normal(0.0, 1.0, size=(input_dim, hidden_dim))
+        self.b1 = np.zeros((1, hidden_dim))
+        self.W2 = rng.normal(0.0, 1.0, size=(hidden_dim, 1))
+        self.b2 = np.zeros((1, 1))
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        self.Z1 = X @ self.W1 + self.b1
+        self.A1 = sigmoid(self.Z1)
+        self.Z2 = self.A1 @ self.W2 + self.b2
+        self.A2 = sigmoid(self.Z2)
+        return self.A2
+
+    def compute_loss(self, y: np.ndarray, y_hat: np.ndarray) -> float:
+        eps = 1e-12  # Avoid log(0)
+        y_hat = np.clip(y_hat, eps, 1.0 - eps)
+        return -np.mean(y * np.log(y_hat) + (1.0 - y) * np.log(1.0 - y_hat))
+
+    def backward(self, X: np.ndarray, y: np.ndarray) -> None:
+        m = X.shape[0]
+
+        # 1 & 2. Output layer error and gradients
+        dZ2 = self.A2 - y
+        dW2 = (self.A1.T @ dZ2) / m
+        db2 = np.sum(dZ2, axis=0, keepdims=True) / m
+
+        # 3 & 4. Hidden layer error and gradients via the chain rule
+        dA1 = dZ2 @ self.W2.T
+        dZ1 = dA1 * self.A1 * (1.0 - self.A1)
+        dW1 = (X.T @ dZ1) / m
+        db1 = np.sum(dZ1, axis=0, keepdims=True) / m
+
+        # Gradient descent step
+        self.W2 -= self.lr * dW2
+        self.b2 -= self.lr * db2
+        self.W1 -= self.lr * dW1
+        self.b1 -= self.lr * db1
+
+    def fit(self, X: np.ndarray, y: np.ndarray, epochs: int = 5000) -> None:
+        for epoch in range(1, epochs + 1):
+            y_hat = self.forward(X)
+            self.backward(X, y)
+
+            if epoch == 1 or epoch % 1000 == 0:
+                loss = self.compute_loss(y, y_hat)
+                print(f"Epoch {epoch:4d} | loss: {loss:.4f}")
+
+
+if __name__ == "__main__":
+    X = np.array([
+        [0, 0],
+        [0, 1],
+        [1, 0],
+        [1, 1],
+    ], dtype=float)
+    y = np.array([[0], [1], [1], [0]], dtype=float)
+
+    mlp = MLP(input_dim=2, hidden_dim=2, learning_rate=1.0, seed=42)
+    mlp.fit(X, y, epochs=5000)
+
+    preds = mlp.forward(X)
+    print("\nFinal predictions:")
+    for x_i, target, pred in zip(X, y, preds):
+        print(
+            f"  {x_i.astype(int)} -> target: {int(target[0])} "
+            f"| prob: {pred[0]:.4f} | class: {int(pred[0] >= 0.5)}"
+        )
+```
+
+Run this script and watch what happens. At epoch 1, the network is guessing blindly with a loss around `0.70` (the entropy of a fair coin flip). As backpropagation iteratively twists the two hidden decision lines into place, the loss drops smoothly toward `0.00`. By epoch 5,000, the network predicts probabilities near `0.00` for `(0, 0)` and `(1, 1)`, and near `1.00` for `(0, 1)` and `(1, 0)`—100% accuracy on the exact problem that defeated the Perceptron.
+
+Even better: the **Universal Approximation Theorem** (proved just three years later, in 1989) showed that this wasn't a lucky trick for XOR. Given enough hidden neurons, even a single hidden layer with non-linear activations can approximate *any* continuous function to arbitrary precision.
+
+---
+
+## 5. The Next Wall: Why 1986 Still Led to a Second AI Winter
+
+With XOR conquered and a universal approximation guarantee on paper, neural network research surged in the late 1980s. Yet within a few years, funding dried up all over again.
+
+Backpropagation worked beautifully on two layers, but scaling dense MLPs to harder, real-world tasks slammed into two brand-new walls:
+
+1. **The Vanishing Gradient Wall:** Take another look at sigmoid's derivative, $a(1 - a)$. Its maximum possible value—right at $z = 0$—is just **0.25**, and near the flat tails it drops close to zero. Stack ten sigmoid layers together, and backpropagation multiplies that tiny fraction ten times in a row: $(0.25)^{10} \lt 0.000001$. By the time the error signal travels back to the earliest layers, it has evaporated to almost nothing. Deep networks couldn't learn.
+2. **The Spatial Blindness Wall:** An MLP is *fully connected*—every input connects to every hidden neuron. Flatten a modest $256 \times 256$ RGB photograph into a 1D list of 196,608 pixel values, connect it to a single hidden layer of 1,000 neurons, and that one layer demands nearly **200 million parameters**. Worse, it destroys the 2D layout of the image: shifting a handwritten digit three pixels to the left scrambles the inputs completely.
+
+---
+
+Backpropagation gave deep learning its permanent learning engine—PyTorch's `loss.backward()` today is still the exact same chain rule running at massive scale on GPUs. What neural networks needed next wasn't a new learning rule, but smarter **architectural wiring** tailored to the structure of the real world.
+
+In **Part 4**, we see how Yann LeCun solved spatial blindness by throwing away dense connections in favor of small sliding filters—inventing the **Convolutional Neural Network (CNN)** that eventually ended the Second AI Winter for good.
+
+---
+
+## 6. Try It Yourself
+
+Edit the code below and click **[run]** to execute real Python + NumPy right in your browser. Switch between **XOR**, **XNOR**, **AND**, and **OR**—or tweak `hidden_dim`, `learning_rate`, `seed`, and `epochs` to watch backpropagation bend hidden space yourself.
+
+export const mlpModuleCode = `import time
+import numpy as np
+
+
+def sigmoid(z: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-z))
+
+
+class MLP:
+    def __init__(
+        self,
+        input_dim: int,
+        hidden_dim: int,
+        learning_rate: float = 1.0,
+        seed: int = 42,
+        delay: float = 0.25,
+    ):
+        rng = np.random.default_rng(seed)
+        self.lr = learning_rate
+        self.delay = delay
+
+        # Random initialization breaks symmetry between hidden neurons
+        self.W1 = rng.normal(0.0, 1.0, size=(input_dim, hidden_dim))
+        self.b1 = np.zeros((1, hidden_dim))
+        self.W2 = rng.normal(0.0, 1.0, size=(hidden_dim, 1))
+        self.b2 = np.zeros((1, 1))
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        self.Z1 = X @ self.W1 + self.b1
+        self.A1 = sigmoid(self.Z1)
+        self.Z2 = self.A1 @ self.W2 + self.b2
+        self.A2 = sigmoid(self.Z2)
+        return self.A2
+
+    def compute_loss(self, y: np.ndarray, y_hat: np.ndarray) -> float:
+        eps = 1e-12  # Avoid log(0)
+        y_hat = np.clip(y_hat, eps, 1.0 - eps)
+        return -np.mean(y * np.log(y_hat) + (1.0 - y) * np.log(1.0 - y_hat))
+
+    def backward(self, X: np.ndarray, y: np.ndarray) -> None:
+        m = X.shape[0]
+
+        # 1 & 2. Output layer error and gradients
+        dZ2 = self.A2 - y
+        dW2 = (self.A1.T @ dZ2) / m
+        db2 = np.sum(dZ2, axis=0, keepdims=True) / m
+
+        # 3 & 4. Hidden layer error and gradients via the chain rule
+        dA1 = dZ2 @ self.W2.T
+        dZ1 = dA1 * self.A1 * (1.0 - self.A1)
+        dW1 = (X.T @ dZ1) / m
+        db1 = np.sum(dZ1, axis=0, keepdims=True) / m
+
+        # Gradient descent step
+        self.W2 -= self.lr * dW2
+        self.b2 -= self.lr * db2
+        self.W1 -= self.lr * dW1
+        self.b1 -= self.lr * db1
+
+    def fit(
+        self,
+        X: np.ndarray,
+        y: np.ndarray,
+        epochs: int = 5000,
+        log_every: int = 500,
+    ) -> None:
+        for epoch in range(1, epochs + 1):
+            y_hat = self.forward(X)
+            self.backward(X, y)
+
+            if epoch == 1 or epoch % log_every == 0:
+                loss = self.compute_loss(y, y_hat)
+                print(f"Epoch {epoch:4d} | loss: {loss:.4f}")
+                if epoch < epochs:
+                    time.sleep(self.delay)`;
+
+export const makeMainCode = (gateName, target) => `import numpy as np
+from mlp import MLP
+
+X = np.array([
+    [0, 0],
+    [0, 1],
+    [1, 0],
+    [1, 1],
+], dtype=float)
+y = np.array(${target}, dtype=float)  # ${gateName}
+
+mlp = MLP(input_dim=2, hidden_dim=2, learning_rate=1.0, seed=42, delay=0.25)
+mlp.fit(X, y, epochs=5000, log_every=500)
+
+preds = mlp.forward(X)
+print("\\nFinal predictions:")
+for x_i, target, pred in zip(X, y, preds):
+    print(
+        f"  {x_i.astype(int).tolist()} -> target: {int(target[0])} "
+        f"| prob: {pred[0]:.4f} | class: {int(pred[0] >= 0.5)}"
+    )`;
+
+<PythonRunner
+  title="mlp"
+  entrypoint="main.py"
+  packages={["numpy"]}
+  files={[
+    { name: "main.py", code: makeMainCode("XOR", "[[0], [1], [1], [0]]") },
+    { name: "mlp.py", code: mlpModuleCode },
+  ]}
+  presets={[
+    { label: "XOR", code: makeMainCode("XOR", "[[0], [1], [1], [0]]") },
+    { label: "XNOR", code: makeMainCode("XNOR", "[[1], [0], [0], [1]]") },
+    { label: "AND", code: makeMainCode("AND", "[[0], [0], [0], [1]]") },
+    { label: "OR", code: makeMainCode("OR", "[[0], [1], [1], [1]]") },
+  ]}
+/>
