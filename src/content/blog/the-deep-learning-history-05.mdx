@@ -1,0 +1,720 @@
+---
+title: "AlexNet & The 2012 ImageNet Moment: Scaling CNNs to Modern AI"
+description: "Part 6 of the Deep Learning From Scratch series: how Alex Krizhevsky, Ilya Sutskever, and Geoffrey Hinton scaled LeNet-5 by 1,000x onto two gaming GPUs—combining ReLU, Dropout, overlapping pooling, and grouped convolutions to win ImageNet 2012 and launch the deep learning boom."
+date: 2026-12-01
+tags: ["deep-learning", "machine-learning", "alexnet", "convolutional-neural-network", "computer-vision"]
+---
+
+*Welcome to Part 6 of our **Deep Learning From Scratch** series. Across Parts 4 and 5, we built LeNet-5 for 2D space and LSTMs for sequential time—only to watch neural networks spend a decade on the sidelines while classical statistical methods ruled machine learning. Today we enter Act III—The GPU Ignition—and jump to 2012, when a 61-million-parameter CNN trained on two gaming GPUs shattered the ImageNet benchmark and launched the modern deep learning boom.*
+
+---
+
+On September 30, 2012, the results of the annual **ImageNet Large Scale Visual Recognition Challenge (ILSVRC)** dropped—and sent a shockwave through computer vision.
+
+The task was brutal: classify **1.2 million high-resolution RGB photographs** into **1,000 fine-grained object categories**, ranging from container ships and espresso makers to 120 distinct breeds of dogs. For years, the leaderboard had been dominated by elaborate, hand-engineered vision pipelines—SIFT descriptors, Fisher vectors, and spatial pyramids fed into Support Vector Machines—inching error rates down by a percentage point or two per year.
+
+In 2012, the runner-up achieved a **26.2% top-5 error rate**. First place came from a three-person team at the University of Toronto—Alex Krizhevsky, Ilya Sutskever, and Geoffrey Hinton—who entered a deep Convolutional Neural Network called **AlexNet**. Their top-5 error rate was **15.3%**.
+
+A ten-point leap in a single year was unheard of. Yet what stunned researchers most was that AlexNet did not invent a brand-new paradigm from thin air. Structurally, it was the direct descendant of 1998's LeNet-5—the same `Conv -> Pool -> FC` blueprint, scaled up **1,000x** from 61,000 parameters to **~61 million**.
+
+The catch was that scaling LeNet-5 naively in 2012 failed miserably: $\tanh$ networks crawled to a halt, massive dense layers memorized the training set in days, and no single GPU on Earth had enough memory to hold the model. AlexNet worked because Krizhevsky and his team assembled a practical toolkit of six innovations that ignited the modern deep learning era.
+
+![AlexNet architecture showing the two-GPU split across five convolutional layers and three fully connected layers from a 227x227x3 image to 1,000 classes](../../assets/blog/alexnet_architecture.svg)
+
+---
+
+## 1. Six Innovations That Unlocked Scale
+
+Every design choice in AlexNet solved a concrete bottleneck that had kept deep CNNs locked inside small datasets throughout the 2000s.
+
+### 1. ReLU Activations (6x Faster Training)
+
+LeNet-5 relied on saturating nonlinearities like scaled $\tanh$ and sigmoid. As we saw when studying vanishing gradients, both curves flatten out toward horizontal asymptotes for large inputs—meaning their derivatives collapse toward zero and gradient updates slow to a crawl.
+
+AlexNet replaced them with the **Rectified Linear Unit (ReLU)**:
+
+$$
+\text{ReLU}(z) = \max(0, z), \qquad \text{ReLU}'(z) = \begin{cases} 1 & z > 0 \\ 0 & z < 0 \end{cases}
+$$
+
+Because ReLU's slope stays locked at $1$ for every positive input, gradients flow cleanly backward through eight layers without saturating. In their paper's famous ablation, a four-layer CNN using ReLU reached 25% training error on CIFAR-10 **six times faster** than an identical network using $\tanh$.
+
+### 2. Multi-GPU Training and Grouped Convolutions
+
+In 2012, a top-of-the-line consumer GPU—the **NVIDIA GTX 580**—packed only **3 GB of VRAM**. A 61-million-parameter network processing batches of 128 high-resolution images simply did not fit on a single card.
+
+Krizhevsky wrote custom CUDA kernels to split the network vertically across **two GTX 580 GPUs** for five to six days of continuous training. Half of the feature maps lived on GPU 1, half on GPU 2, and the two cards only exchanged data at specific layers (`Conv3`, `FC6`, `FC7`, `FC8`). On `Conv2`, `Conv4`, and `Conv5`, each GPU's kernels only looked at its own half of the channels—a wiring pattern known as **grouped convolution** (`groups=2`).
+
+That hardware workaround produced an unexpected bonus: it cut parameter counts on those three layers in half, reduced error by ~1.7%, and caused the two GPU streams to specialize naturally—one stream learned mostly color-agnostic edge and texture filters, while the other learned color-specific blobs.
+
+### 3. Dropout Regularization
+
+Even with 1.2 million training photos, a 61-million-parameter model can easily memorize pixels instead of learning visual concepts—especially inside its giant 4,096-unit dense layers.
+
+AlexNet applied **Dropout** ($p = 0.5$) to `FC6` and `FC7`. On every training step, each hidden neuron is independently zeroed out with probability $p$. Written in its equivalent **inverted dropout** form, surviving activations are scaled up during training so expected outputs stay identical at test time:
+
+$$
+\tilde{h} = \frac{m \odot h}{1 - p}, \qquad m_i \sim \text{Bernoulli}(1 - p)
+$$
+
+Because any neuron might vanish on the next batch, neurons cannot rely on fragile co-adaptations with specific neighbors. Every forward pass trains a different thinned sub-network, turning one model into an implicit ensemble of exponentially many architectures.
+
+### 4. Overlapping Max Pooling
+
+LeNet-5 used non-overlapping $2 \times 2$ average pooling with stride $2$. AlexNet switched to **Max Pooling** (keeping the strongest feature activation inside each patch rather than diluting it by averaging) and used $3 \times 3$ windows with stride $2$. Because $K = 3 > S = 2$, adjacent pooling neighborhoods overlap by one pixel—trimming top-1 and top-5 error by roughly 0.4% and making the network slightly harder to overfit.
+
+### 5. Local Response Normalization (LRN)
+
+Because ReLU has no upper bound, large activations can dominate downstream layers. Inspired by *lateral inhibition* in biological neurons—where an excited neuron suppresses its immediate neighbors—AlexNet inserted **Local Response Normalization** after `Conv1` and `Conv2`, normalizing each channel $i$ against $n = 5$ adjacent channels at the same spatial coordinate $(x, y)$:
+
+$$
+b_{x, y}^{i} = \frac{a_{x, y}^{i}}{\left(k + \alpha \displaystyle\sum_{j = \max(0,\, i - n/2)}^{\min(C - 1,\, i + n/2)} \left(a_{x, y}^{j}\right)^{2}\right)^{\beta}}
+$$
+
+Using $k = 2$, $n = 5$, $\alpha = 10^{-4}$, and $\beta = 0.75$, LRN created competition across neighboring feature maps and shaved roughly 1.2% off top-5 ImageNet error.
+
+### 6. Aggressive On-the-Fly Data Augmentation
+
+While the two GPUs crunched backpropagation, the CPU stayed busy generating transformed copies of the next batch for free:
+
+- **Random crops and horizontal flips:** Extracting random $224 \times 224$ patches (and their mirror reflections) from $256 \times 256$ images expanded the effective training set by **$2{,}048\times$**. At test time, AlexNet averaged predictions across 10 crops (4 corners + center + horizontal flips).
+- **PCA color jittering:** Adding random multiples of the training set's RGB principal components taught the network that a golden retriever photographed under sunset lighting is still a golden retriever.
+
+---
+
+## 2. Anatomy of AlexNet (2012)
+
+AlexNet contains **8 learned layers**: 5 convolutional layers followed by 3 fully connected layers.
+
+Using the exact spatial formula from Part 4, $O = \lfloor (W - K + 2P) / S \rfloor + 1$, notice one famous quirk right at the input: the original 2012 paper printed the input size as $224 \times 224$, which would give $(224 - 11)/4 + 1 = 54.25$. To produce the paper's $55 \times 55$ `Conv1` feature maps with zero padding, the true input dimension is **$227 \times 227$** ($(227 - 11)/4 + 1 = 55$).
+
+| Layer | Type | Output Shape<br />$(C \times H \times W)$ | Kernel /<br />Window | Stride /<br />Pad | Groups | Parameters |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **Input** | RGB Image | $3 \times 227 \times 227$ | — | — | — | — |
+| **Conv 1** | Conv + ReLU + LRN | $96 \times 55 \times 55$ | $11 \times 11$ | $4 / 0$ | 1 | $34{,}944$ |
+| **Pool 1** | MaxPool | $96 \times 27 \times 27$ | $3 \times 3$ | $2 / 0$ | — | $0$ |
+| **Conv 2** | Conv + ReLU + LRN | $256 \times 27 \times 27$ | $5 \times 5$ | $1 / 2$ | 2 | $307{,}456$ |
+| **Pool 2** | MaxPool | $256 \times 13 \times 13$ | $3 \times 3$ | $2 / 0$ | — | $0$ |
+| **Conv 3** | Conv + ReLU | $384 \times 13 \times 13$ | $3 \times 3$ | $1 / 1$ | 1 | $885{,}120$ |
+| **Conv 4** | Conv + ReLU | $384 \times 13 \times 13$ | $3 \times 3$ | $1 / 1$ | 2 | $663{,}936$ |
+| **Conv 5** | Conv + ReLU | $256 \times 13 \times 13$ | $3 \times 3$ | $1 / 1$ | 2 | $442{,}624$ |
+| **Pool 5** | MaxPool | $256 \times 6 \times 6$ | $3 \times 3$ | $2 / 0$ | — | $0$ |
+| **FC 6** | Linear + ReLU + Dropout | $4{,}096$ | — | — | — | $37{,}752{,}832$ |
+| **FC 7** | Linear + ReLU + Dropout | $4{,}096$ | — | — | — | $16{,}781{,}312$ |
+| **FC 8** | Linear<br />(Logits) | $1{,}000$ | — | — | — | $4{,}097{,}000$ |
+
+Look closely at the rightmost column—the parameter distribution is wildly lopsided. All five convolutional layers combined—the entire visual feature extractor—contain just **2.33 million parameters** (**3.8%** of the network). The final three dense layers swallow **58.63 million parameters** (**96.2%**), with `FC6` alone ($9{,}216 \times 4{,}096$) accounting for **61.9%** of the entire model.
+
+### Training Details Inside the 2012 Paper
+
+Beyond the architecture diagram, four careful optimization choices made AlexNet converge smoothly across 90 epochs:
+
+- **Gaussian weights + positive ReLU biases:** Every layer's weights were initialized from $\mathcal{N}(0, 0.01^2)$, while the biases of `Conv2`, `Conv4`, `Conv5`, `FC6`, and `FC7` were initialized to **`1.0`** instead of `0.0`—nudging pre-activations into positive territory at epoch zero so early ReLU units stayed alive.
+- **SGD with momentum and weight decay:** Krizhevsky trained with mini-batches of $128$ images, momentum $0.9$, and weight decay $0.0005$—noting that small weight decay didn't merely regularize, it actually reduced *training* error too.
+- **Step learning-rate schedule:** Starting at $\eta = 0.01$, the learning rate was manually divided by $10$ three times whenever validation error stopped improving.
+- **Test-time Dropout scaling:** In the 2012 paper, training activations were left unscaled and outputs were multiplied by $0.5$ at test time; inverted dropout achieves the exact same expectation by dividing by $1 - p$ during training so inference requires zero extra arithmetic.
+
+---
+
+## 3. LeNet-5 (1998) vs. AlexNet (2012)
+
+Placed side by side, you can see how little changed conceptually—and how much changed in scale and engineering:
+
+| Dimension | LeNet-5<br />(1998) | AlexNet<br />(2012) |
+| :--- | :---: | :---: |
+| **Input** | $1 \times 32 \times 32$<br />grayscale digits | $3 \times 227 \times 227$<br />RGB photos |
+| **Learned Depth** | 5 layers<br />(2 Conv + 3 FC) | 8 layers<br />(5 Conv + 3 FC) |
+| **Parameters** | $61{,}706$ | $60{,}965{,}224$<br />$(\approx 1{,}000\times)$ |
+| **Activation** | Scaled $\tanh$ | ReLU |
+| **Pooling** | Non-overlapping<br />$2 \times 2$ AvgPool | Overlapping<br />$3 \times 3$ MaxPool |
+| **Regularization** | None | Dropout + random crops/flips<br />+ PCA color jitter |
+| **Compute** | Single CPU | 2× NVIDIA GTX 580 GPUs<br />(5–6 days) |
+
+Notice one subtle architectural shift between the two: LeNet-5 strictly alternated `Conv -> Pool -> Conv -> Pool`, whereas AlexNet stacked three convolutional layers directly back-to-back (`Conv3 -> Conv4 -> Conv5`) without pooling in between. Removing any single convolutional layer hurt top-1 accuracy by about 2%, proving that **depth itself**—not just filter count—was essential for learning rich visual hierarchies.
+
+---
+
+## 4. Coding AlexNet From Scratch in NumPy
+
+Let's extend our Part 4 NumPy toolkit with every new building block AlexNet introduced: **grouped `Conv2D`**, `ReLU`, overlapping **`MaxPool2D`**, **`LocalResponseNorm`**, and inverted **`Dropout`**.
+
+Because instantiating the full 61-million-parameter dense layers (`FC6` + `FC7`) allocates ~240 MB of RAM in `float32`, our `AlexNet` class accepts a `width_mult` knob: `width_mult=1.0` matches the exact 2012 architecture, while `width_mult=0.125` preserves the exact $227 \to 55 \to 27 \to 13 \to 6 \to 1$ spatial pyramid and 2-GPU grouped wiring in a few megabytes so it runs in milliseconds on CPU.
+
+```python
+import numpy as np
+
+
+def relu(z: np.ndarray) -> np.ndarray:
+    return np.maximum(0.0, z)
+
+
+class Conv2D:
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        kernel_size: int,
+        stride: int = 1,
+        padding: int = 0,
+        groups: int = 1,
+        rng=None,
+    ):
+        assert in_channels % groups == 0 and out_channels % groups == 0
+        rng = rng or np.random.default_rng(42)
+        self.kernel_size = kernel_size
+        self.stride = stride
+        self.padding = padding
+        self.groups = groups
+
+        c_in_g = in_channels // groups
+        # Krizhevsky et al. (2012): N(0, 0.01^2) Gaussian initialization
+        self.W = rng.normal(0.0, 0.01, size=(out_channels, c_in_g, kernel_size, kernel_size)).astype(np.float32)
+        self.b = np.zeros(out_channels, dtype=np.float32)
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        """
+        X shape:   (N, C_in, H, W)
+        out shape: (N, C_out, H_out, W_out)
+        """
+        N, C_in, H, W = X.shape
+        C_out = self.W.shape[0]
+        K, S, P = self.kernel_size, self.stride, self.padding
+
+        H_out = (H + 2 * P - K) // S + 1
+        W_out = (W + 2 * P - K) // S + 1
+
+        X_pad = np.pad(X, ((0, 0), (0, 0), (P, P), (P, P)), mode="constant")
+        out = np.zeros((N, C_out, H_out, W_out), dtype=X.dtype)
+
+        c_in_g = C_in // self.groups
+        c_out_g = C_out // self.groups
+
+        for g in range(self.groups):
+            x_g = X_pad[:, g * c_in_g : (g + 1) * c_in_g, :, :]
+            w_g = self.W[g * c_out_g : (g + 1) * c_out_g]
+            out_g = np.zeros((N, c_out_g, H_out, W_out), dtype=X.dtype)
+
+            for m in range(K):
+                for n in range(K):
+                    patch = x_g[:, :, m : m + H_out * S : S, n : n + W_out * S : S]
+                    out_g += np.tensordot(patch, w_g[:, :, m, n], axes=([1], [1])).transpose(0, 3, 1, 2)
+
+            out[:, g * c_out_g : (g + 1) * c_out_g, :, :] = out_g
+
+        return out + self.b[None, :, None, None]
+
+    @property
+    def num_params(self) -> int:
+        return self.W.size + self.b.size
+
+
+class MaxPool2D:
+    def __init__(self, kernel_size: int = 3, stride: int = 2):
+        self.kernel_size = kernel_size
+        self.stride = stride
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        N, C, H, W = X.shape
+        K, S = self.kernel_size, self.stride
+        H_out = (H - K) // S + 1
+        W_out = (W - K) // S + 1
+
+        out = np.full((N, C, H_out, W_out), -np.inf, dtype=X.dtype)
+        for m in range(K):
+            for n in range(K):
+                patch = X[:, :, m : m + H_out * S : S, n : n + W_out * S : S]
+                out = np.maximum(out, patch)
+        return out
+
+
+class LocalResponseNorm:
+    """2012 AlexNet inter-channel Local Response Normalization."""
+
+    def __init__(self, size: int = 5, alpha: float = 1e-4, beta: float = 0.75, k: float = 2.0):
+        self.size = size
+        self.alpha = alpha
+        self.beta = beta
+        self.k = k
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        C = X.shape[1]
+        half = self.size // 2
+        sq = X ** 2
+        sq_sum = np.zeros_like(X)
+        for i in range(C):
+            lo, hi = max(0, i - half), min(C, i + half + 1)
+            sq_sum[:, i, :, :] = np.sum(sq[:, lo:hi, :, :], axis=1)
+        return X / ((self.k + self.alpha * sq_sum) ** self.beta)
+
+
+class Dropout:
+    """Inverted Dropout: scales surviving units at train time so inference is untouched."""
+
+    def __init__(self, p: float = 0.5, rng=None):
+        self.p = p
+        self.rng = rng or np.random.default_rng(42)
+        self.training = True
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        if not self.training or self.p == 0.0:
+            return X
+        keep = 1.0 - self.p
+        mask = (self.rng.random(X.shape) < keep).astype(X.dtype)
+        return (X * mask) / keep
+
+
+class Linear:
+    def __init__(self, in_features: int, out_features: int, bias_init: float = 0.0, rng=None):
+        rng = rng or np.random.default_rng(42)
+        self.W = rng.normal(0.0, 0.01, size=(in_features, out_features)).astype(np.float32)
+        self.b = np.full(out_features, bias_init, dtype=np.float32)
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        return X @ self.W + self.b
+
+    @property
+    def num_params(self) -> int:
+        return self.W.size + self.b.size
+
+
+class AlexNet:
+    def __init__(self, num_classes: int = 1000, width_mult: float = 1.0, grouped: bool = True, seed: int = 42):
+        rng = np.random.default_rng(seed)
+        g = 2 if grouped else 1
+        c = lambda n: max(2, int(round(n * width_mult)) // 2 * 2)
+
+        c1, c2, c3, c4, c5 = c(96), c(256), c(384), c(384), c(256)
+        fc6, fc7 = c(4096), c(4096)
+
+        self.conv1 = Conv2D(3, c1, kernel_size=11, stride=4, padding=0, groups=1, rng=rng)
+        self.lrn1 = LocalResponseNorm(size=5, alpha=1e-4, beta=0.75, k=2.0)
+        self.pool1 = MaxPool2D(kernel_size=3, stride=2)
+
+        self.conv2 = Conv2D(c1, c2, kernel_size=5, stride=1, padding=2, groups=g, rng=rng)
+        self.conv2.b.fill(1.0)  # 2012 trick: positive bias keeps early ReLUs alive
+        self.lrn2 = LocalResponseNorm(size=5, alpha=1e-4, beta=0.75, k=2.0)
+        self.pool2 = MaxPool2D(kernel_size=3, stride=2)
+
+        self.conv3 = Conv2D(c2, c3, kernel_size=3, stride=1, padding=1, groups=1, rng=rng)
+        self.conv4 = Conv2D(c3, c4, kernel_size=3, stride=1, padding=1, groups=g, rng=rng)
+        self.conv4.b.fill(1.0)
+        self.conv5 = Conv2D(c4, c5, kernel_size=3, stride=1, padding=1, groups=g, rng=rng)
+        self.conv5.b.fill(1.0)
+        self.pool5 = MaxPool2D(kernel_size=3, stride=2)
+
+        self.drop6 = Dropout(p=0.5, rng=rng)
+        self.fc6 = Linear(c5 * 6 * 6, fc6, bias_init=1.0, rng=rng)
+        self.drop7 = Dropout(p=0.5, rng=rng)
+        self.fc7 = Linear(fc6, fc7, bias_init=1.0, rng=rng)
+        self.fc8 = Linear(fc7, num_classes, bias_init=0.0, rng=rng)
+
+    def forward(self, X: np.ndarray, training: bool = False, verbose: bool = False) -> np.ndarray:
+        self.drop6.training = training
+        self.drop7.training = training
+
+        def log(label: str, shape: tuple[int, ...]) -> None:
+            if verbose:
+                print(f"{label:<22} -> {shape}")
+
+        log("Input", X.shape)
+        h = self.lrn1.forward(relu(self.conv1.forward(X))); log("Conv1 (11x11, s=4)", h.shape)
+        h = self.pool1.forward(h);                          log("Pool1 (Max 3x3, s=2)", h.shape)
+        h = self.lrn2.forward(relu(self.conv2.forward(h))); log("Conv2 (5x5, g=2)", h.shape)
+        h = self.pool2.forward(h);                          log("Pool2 (Max 3x3, s=2)", h.shape)
+        h = relu(self.conv3.forward(h));                    log("Conv3 (3x3, g=1)", h.shape)
+        h = relu(self.conv4.forward(h));                    log("Conv4 (3x3, g=2)", h.shape)
+        h = relu(self.conv5.forward(h));                    log("Conv5 (3x3, g=2)", h.shape)
+        h = self.pool5.forward(h);                          log("Pool5 (Max 3x3, s=2)", h.shape)
+
+        h = h.reshape(X.shape[0], -1)
+        h = self.drop6.forward(relu(self.fc6.forward(h)));  log("FC6 (Linear + Drop)", h.shape)
+        h = self.drop7.forward(relu(self.fc7.forward(h)));  log("FC7 (Linear + Drop)", h.shape)
+        logits = self.fc8.forward(h);                       log("FC8 (Logits)", logits.shape)
+        return logits
+
+
+if __name__ == "__main__":
+    # width_mult=0.125 preserves the exact 227 -> 55 -> 27 -> 13 -> 6 spatial pyramid in <6 MB RAM
+    model = AlexNet(num_classes=1000, width_mult=0.125, grouped=True, seed=42)
+    dummy_img = np.random.default_rng(0).normal(size=(1, 3, 227, 227)).astype(np.float32)
+    logits = model.forward(dummy_img, training=False, verbose=True)
+```
+
+Run that script and the full 2012 spatial pyramid unfolds step by step:
+
+```text
+Input                  -> (1, 3, 227, 227)
+Conv1 (11x11, s=4)     -> (1, 12, 55, 55)
+Pool1 (Max 3x3, s=2)   -> (1, 12, 27, 27)
+Conv2 (5x5, g=2)       -> (1, 32, 27, 27)
+Pool2 (Max 3x3, s=2)   -> (1, 32, 13, 13)
+Conv3 (3x3, g=1)       -> (1, 48, 13, 13)
+Conv4 (3x3, g=2)       -> (1, 48, 13, 13)
+Conv5 (3x3, g=2)       -> (1, 32, 13, 13)
+Pool5 (Max 3x3, s=2)   -> (1, 32, 6, 6)
+FC6 (Linear + Drop)    -> (1, 512)
+FC7 (Linear + Drop)    -> (1, 512)
+FC8 (Logits)           -> (1, 1000)
+```
+
+Notice the subtle initialization trick preserved inside `AlexNet.__init__`: Krizhevsky set the biases of `Conv2`, `Conv4`, `Conv5`, `FC6`, and `FC7` to **`1.0`** rather than `0.0`. Starting those layers slightly positive kept early ReLU units firing before training even found its footing.
+
+---
+
+## 5. The Discriminative Triumph—and the Creative Wall
+
+AlexNet did not merely win a benchmark; it settled a thirty-year debate. Almost overnight, computer vision pivoted from hand-crafted descriptors to GPU-trained deep neural networks, and AlexNet's engineering toolkit—**ReLU**, **Dropout**, **GPU parallelism**, and **aggressive data augmentation**—became the default foundation for training neural nets at scale.
+
+Yet step back and look at what every single network we have built so far—the Perceptron, the MLP, LeNet-5, the LSTM, and AlexNet—has in common: **they are all discriminative models.** Hand AlexNet a photograph of a golden retriever, and it maps 154,587 raw pixel numbers down to one sharp class label.
+
+Ask it to run in reverse—to *imagine* a brand-new, photorealistic golden retriever that has never existed—and it has no idea where to start. Generating realistic high-dimensional data from scratch remained stubbornly hard: training a network with pixel-wise squared error blurred every plausible detail into a muddy average, while explicit probabilistic density models struggled to scale to natural images.
+
+Two years after AlexNet, in **2014**, Ian Goodfellow and his collaborators at the University of Montreal turned that problem upside down with an idea borrowed straight from game theory.
+
+In **Part 7**, we flip neural networks from recognition to creation—building **Generative Adversarial Networks (GANs, 2014)** from scratch in NumPy, pitting a **Generator** and a **Discriminator** against each other in a two-player minimax game that teaches machines to synthesize realistic data out of pure random noise.
+
+---
+
+## 6. Try It Yourself
+
+Edit the code below and click **[run]** to execute real Python + NumPy right in your browser. Inspect the full **AlexNet** 60.97M-parameter budget alongside a live spatial forward pass, watch **ReLU vs Tanh** race on a 5-layer network, or verify **Dropout & LRN** behavior directly.
+
+export const alexnetModuleCode = `import numpy as np
+
+
+def relu(z: np.ndarray) -> np.ndarray:
+    return np.maximum(0.0, z)
+
+
+class Conv2D:
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        kernel_size: int,
+        stride: int = 1,
+        padding: int = 0,
+        groups: int = 1,
+        rng=None,
+    ):
+        assert in_channels % groups == 0 and out_channels % groups == 0
+        rng = rng or np.random.default_rng(42)
+        self.kernel_size = kernel_size
+        self.stride = stride
+        self.padding = padding
+        self.groups = groups
+
+        c_in_g = in_channels // groups
+        self.W = rng.normal(0.0, 0.01, size=(out_channels, c_in_g, kernel_size, kernel_size)).astype(np.float32)
+        self.b = np.zeros(out_channels, dtype=np.float32)
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        N, C_in, H, W = X.shape
+        C_out = self.W.shape[0]
+        K, S, P = self.kernel_size, self.stride, self.padding
+
+        H_out = (H + 2 * P - K) // S + 1
+        W_out = (W + 2 * P - K) // S + 1
+
+        X_pad = np.pad(X, ((0, 0), (0, 0), (P, P), (P, P)), mode="constant")
+        out = np.zeros((N, C_out, H_out, W_out), dtype=X.dtype)
+
+        c_in_g = C_in // self.groups
+        c_out_g = C_out // self.groups
+
+        for g in range(self.groups):
+            x_g = X_pad[:, g * c_in_g : (g + 1) * c_in_g, :, :]
+            w_g = self.W[g * c_out_g : (g + 1) * c_out_g]
+            out_g = np.zeros((N, c_out_g, H_out, W_out), dtype=X.dtype)
+
+            for m in range(K):
+                for n in range(K):
+                    patch = x_g[:, :, m : m + H_out * S : S, n : n + W_out * S : S]
+                    out_g += np.tensordot(patch, w_g[:, :, m, n], axes=([1], [1])).transpose(0, 3, 1, 2)
+
+            out[:, g * c_out_g : (g + 1) * c_out_g, :, :] = out_g
+
+        return out + self.b[None, :, None, None]
+
+    @property
+    def num_params(self) -> int:
+        return self.W.size + self.b.size
+
+
+class MaxPool2D:
+    def __init__(self, kernel_size: int = 3, stride: int = 2):
+        self.kernel_size = kernel_size
+        self.stride = stride
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        N, C, H, W = X.shape
+        K, S = self.kernel_size, self.stride
+        H_out = (H - K) // S + 1
+        W_out = (W - K) // S + 1
+
+        out = np.full((N, C, H_out, W_out), -np.inf, dtype=X.dtype)
+        for m in range(K):
+            for n in range(K):
+                patch = X[:, :, m : m + H_out * S : S, n : n + W_out * S : S]
+                out = np.maximum(out, patch)
+        return out
+
+
+class LocalResponseNorm:
+    def __init__(self, size: int = 5, alpha: float = 1e-4, beta: float = 0.75, k: float = 2.0):
+        self.size = size
+        self.alpha = alpha
+        self.beta = beta
+        self.k = k
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        C = X.shape[1]
+        half = self.size // 2
+        sq = X ** 2
+        sq_sum = np.zeros_like(X)
+        for i in range(C):
+            lo, hi = max(0, i - half), min(C, i + half + 1)
+            sq_sum[:, i, :, :] = np.sum(sq[:, lo:hi, :, :], axis=1)
+        return X / ((self.k + self.alpha * sq_sum) ** self.beta)
+
+
+class Dropout:
+    def __init__(self, p: float = 0.5, rng=None):
+        self.p = p
+        self.rng = rng or np.random.default_rng(42)
+        self.training = True
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        if not self.training or self.p == 0.0:
+            return X
+        keep = 1.0 - self.p
+        mask = (self.rng.random(X.shape) < keep).astype(X.dtype)
+        return (X * mask) / keep
+
+
+class Linear:
+    def __init__(self, in_features: int, out_features: int, bias_init: float = 0.0, rng=None):
+        rng = rng or np.random.default_rng(42)
+        self.W = rng.normal(0.0, 0.01, size=(in_features, out_features)).astype(np.float32)
+        self.b = np.full(out_features, bias_init, dtype=np.float32)
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        return X @ self.W + self.b
+
+    @property
+    def num_params(self) -> int:
+        return self.W.size + self.b.size
+
+
+class AlexNet:
+    def __init__(self, num_classes: int = 1000, width_mult: float = 0.125, grouped: bool = True, seed: int = 42):
+        rng = np.random.default_rng(seed)
+        g = 2 if grouped else 1
+        c = lambda n: max(2, int(round(n * width_mult)) // 2 * 2)
+
+        c1, c2, c3, c4, c5 = c(96), c(256), c(384), c(384), c(256)
+        fc6, fc7 = c(4096), c(4096)
+
+        self.conv1 = Conv2D(3, c1, kernel_size=11, stride=4, padding=0, groups=1, rng=rng)
+        self.lrn1 = LocalResponseNorm()
+        self.pool1 = MaxPool2D(kernel_size=3, stride=2)
+
+        self.conv2 = Conv2D(c1, c2, kernel_size=5, stride=1, padding=2, groups=g, rng=rng)
+        self.conv2.b.fill(1.0)
+        self.lrn2 = LocalResponseNorm()
+        self.pool2 = MaxPool2D(kernel_size=3, stride=2)
+
+        self.conv3 = Conv2D(c2, c3, kernel_size=3, stride=1, padding=1, groups=1, rng=rng)
+        self.conv4 = Conv2D(c3, c4, kernel_size=3, stride=1, padding=1, groups=g, rng=rng)
+        self.conv4.b.fill(1.0)
+        self.conv5 = Conv2D(c4, c5, kernel_size=3, stride=1, padding=1, groups=g, rng=rng)
+        self.conv5.b.fill(1.0)
+        self.pool5 = MaxPool2D(kernel_size=3, stride=2)
+
+        self.drop6 = Dropout(p=0.5, rng=rng)
+        self.fc6 = Linear(c5 * 6 * 6, fc6, bias_init=1.0, rng=rng)
+        self.drop7 = Dropout(p=0.5, rng=rng)
+        self.fc7 = Linear(fc6, fc7, bias_init=1.0, rng=rng)
+        self.fc8 = Linear(fc7, num_classes, bias_init=0.0, rng=rng)
+
+    def forward(self, X: np.ndarray, training: bool = False, verbose: bool = False) -> np.ndarray:
+        self.drop6.training = training
+        self.drop7.training = training
+
+        def log(label: str, shape: tuple[int, ...]) -> None:
+            if verbose:
+                print(f"{label:<22} -> {shape}")
+
+        log("Input", X.shape)
+        h = self.lrn1.forward(relu(self.conv1.forward(X))); log("Conv1 (11x11, s=4)", h.shape)
+        h = self.pool1.forward(h);                          log("Pool1 (Max 3x3, s=2)", h.shape)
+        h = self.lrn2.forward(relu(self.conv2.forward(h))); log("Conv2 (5x5, g=2)", h.shape)
+        h = self.pool2.forward(h);                          log("Pool2 (Max 3x3, s=2)", h.shape)
+        h = relu(self.conv3.forward(h));                    log("Conv3 (3x3, g=1)", h.shape)
+        h = relu(self.conv4.forward(h));                    log("Conv4 (3x3, g=2)", h.shape)
+        h = relu(self.conv5.forward(h));                    log("Conv5 (3x3, g=2)", h.shape)
+        h = self.pool5.forward(h);                          log("Pool5 (Max 3x3, s=2)", h.shape)
+
+        h = h.reshape(X.shape[0], -1)
+        h = self.drop6.forward(relu(self.fc6.forward(h)));  log("FC6 (Linear + Drop)", h.shape)
+        h = self.drop7.forward(relu(self.fc7.forward(h)));  log("FC7 (Linear + Drop)", h.shape)
+        logits = self.fc8.forward(h);                       log("FC8 (Logits)", logits.shape)
+        return logits
+
+
+def full_2012_param_breakdown(grouped: bool = True) -> list[tuple[str, int]]:
+    g = 2 if grouped else 1
+    return [
+        ("Conv1", 96 * (3 * 11 * 11) + 96),
+        ("Conv2", 256 * ((96 // g) * 5 * 5) + 256),
+        ("Conv3", 384 * (256 * 3 * 3) + 384),
+        ("Conv4", 384 * ((384 // g) * 3 * 3) + 384),
+        ("Conv5", 256 * ((384 // g) * 3 * 3) + 256),
+        ("FC6", 9216 * 4096 + 4096),
+        ("FC7", 4096 * 4096 + 4096),
+        ("FC8", 4096 * 1000 + 1000),
+    ]`;
+
+export const alexnetMainCode = `import numpy as np
+from alexnet import AlexNet, full_2012_param_breakdown
+
+# 1. Live NumPy forward pass (1/8th channels, exact 227 -> 55 -> 27 -> 13 -> 6 pyramid)
+model = AlexNet(num_classes=1000, width_mult=0.125, grouped=True, seed=42)
+dummy_img = np.random.default_rng(0).normal(size=(1, 3, 227, 227)).astype(np.float32)
+
+print("Live forward pass (width_mult=0.125):")
+logits = model.forward(dummy_img, training=False, verbose=True)
+
+# 2. Exact full-scale 2012 parameter budget (2-GPU grouped convolutions)
+breakdown = full_2012_param_breakdown(grouped=True)
+total = sum(count for _, count in breakdown)
+conv_total = sum(count for name, count in breakdown if name.startswith("Conv"))
+fc_total = total - conv_total
+
+print("\\nFull 2012 AlexNet parameter breakdown:")
+for name, count in breakdown:
+    pct = 100.0 * count / total
+    print(f"  {name:<7} {count:>10,}  ({pct:4.1f}%)")
+print("-" * 30)
+print(f"  {'Convs':<7} {conv_total:>10,}  ({100.0 * conv_total / total:4.1f}%)")
+print(f"  {'FCs':<7} {fc_total:>10,}  ({100.0 * fc_total / total:4.1f}%)")
+print(f"  {'Total':<7} {total:>10,}")`;
+
+export const reluVsTanhMainCode = `import numpy as np
+
+# Compare ReLU vs Tanh on a 5-layer network solving a 4-class concentric-ring task
+rng = np.random.default_rng(42)
+N = 240
+theta = rng.uniform(0, 2 * np.pi, size=N)
+ring = rng.integers(0, 2, size=N)
+radius = np.where(ring == 0, 0.7, 1.8) + rng.normal(0, 0.14, size=N)
+X = np.column_stack([radius * np.cos(theta), radius * np.sin(theta), rng.normal(0, 0.2, size=(N, 4))])
+y = ring * 2 + (X[:, 0] > 0).astype(int)  # 4 nonlinear classes
+
+dims = [6, 32, 32, 32, 32, 4]
+
+
+def train(act_name: str, steps: int = 200, lr: float = 0.08):
+    r = np.random.default_rng(7)
+    Ws, bs = [], []
+    for d_in, d_out in zip(dims[:-1], dims[1:]):
+        scale = np.sqrt(2.0 / d_in) if act_name == "relu" else np.sqrt(1.0 / d_in)
+        Ws.append(r.normal(0.0, scale, size=(d_in, d_out)))
+        bs.append(np.zeros(d_out))
+
+    history = {}
+    for step in range(1, steps + 1):
+        # Forward
+        acts, zs = [X], []
+        h = X
+        for W, b in zip(Ws[:-1], bs[:-1]):
+            z = h @ W + b
+            zs.append(z)
+            h = np.maximum(0.0, z) if act_name == "relu" else np.tanh(z)
+            acts.append(h)
+        logits = h @ Ws[-1] + bs[-1]
+        logits -= logits.max(axis=1, keepdims=True)
+        probs = np.exp(logits) / np.exp(logits).sum(axis=1, keepdims=True)
+        loss = -np.mean(np.log(probs[np.arange(N), y] + 1e-12))
+
+        # Backward
+        dZ = probs.copy()
+        dZ[np.arange(N), y] -= 1.0
+        dZ /= N
+        dWs, dbs = [None] * len(Ws), [None] * len(bs)
+
+        for i in reversed(range(len(Ws))):
+            dWs[i] = acts[i].T @ dZ
+            dbs[i] = dZ.sum(axis=0)
+            if i > 0:
+                dA = dZ @ Ws[i].T
+                dZ = dA * (zs[i - 1] > 0) if act_name == "relu" else dA * (1.0 - acts[i] ** 2)
+
+        for i in range(len(Ws)):
+            Ws[i] -= lr * dWs[i]
+            bs[i] -= lr * dbs[i]
+
+        if step in (1, 40, 80, 120, 160, 200):
+            acc = np.mean(np.argmax(probs, axis=1) == y) * 100.0
+            history[step] = (loss, acc, np.linalg.norm(dWs[0]))
+    return history
+
+
+h_relu = train("relu")
+h_tanh = train("tanh")
+
+print("5-Layer MLP training comparison (ReLU vs Tanh):\\n")
+print(f"{'Step':>4} | {'ReLU Loss':>9} {'Acc':>6} {'||dW1||':>8} | {'Tanh Loss':>9} {'Acc':>6} {'||dW1||':>8}")
+print("-" * 60)
+for step in (1, 40, 80, 120, 160, 200):
+    rl, ra, rg = h_relu[step]
+    tl, ta, tg = h_tanh[step]
+    print(f"{step:>4} | {rl:>9.4f} {ra:>5.1f}% {rg:>8.4f} | {tl:>9.4f} {ta:>5.1f}% {tg:>8.4f}")`;
+
+export const dropoutLrnMainCode = `import numpy as np
+from alexnet import Dropout, LocalResponseNorm
+
+# 1. Verify Inverted Dropout preserves expected activation scale
+drop = Dropout(p=0.5, rng=np.random.default_rng(42))
+x = np.array([[2.0, 4.0, 6.0, 8.0, 10.0, 12.0]], dtype=np.float32)
+
+drop.training = True
+train_sample = drop.forward(x)
+mc_mean = np.mean([drop.forward(x) for _ in range(2000)], axis=0)
+
+drop.training = False
+eval_out = drop.forward(x)
+
+print("=== Inverted Dropout (p=0.5) ===")
+print("Input x            :", np.round(x[0], 2))
+print("1 train sample     :", np.round(train_sample[0], 2), " (zeros + 2x scaled)")
+print("Mean of 2000 runs  :", np.round(mc_mean[0], 2), " (matches x)")
+print("Eval mode output   :", np.round(eval_out[0], 2), " (untouched)")
+
+# 2. Observe Local Response Normalization (lateral inhibition across 7 channels)
+lrn = LocalResponseNorm(size=5, alpha=1e-4, beta=0.75, k=2.0)
+
+# One strong spike (40.0) in channel 3 surrounded by weaker neighbors (5.0)
+channels = np.array([5.0, 5.0, 5.0, 40.0, 5.0, 5.0, 5.0], dtype=np.float32)
+feat = channels[None, :, None, None]  # (N=1, C=7, H=1, W=1)
+normed = lrn.forward(feat)[0, :, 0, 0]
+
+print("\\n=== Local Response Normalization (n=5, k=2, alpha=1e-4, beta=0.75) ===")
+for i, (before, after) in enumerate(zip(channels, normed)):
+    ratio = after / before
+    print(f"  Channel {i}: {before:>5.1f} -> {after:>6.3f}  (kept {ratio * 100:4.1f}%)")`;
+
+<PythonRunner
+  title="alexnet"
+  entrypoint="main.py"
+  packages={["numpy"]}
+  files={[
+    { name: "main.py", code: alexnetMainCode },
+    { name: "alexnet.py", code: alexnetModuleCode },
+  ]}
+  presets={[
+    { label: "AlexNet", code: alexnetMainCode },
+    { label: "ReLU vs Tanh", code: reluVsTanhMainCode },
+    { label: "Dropout & LRN", code: dropoutLrnMainCode },
+  ]}
+/>
