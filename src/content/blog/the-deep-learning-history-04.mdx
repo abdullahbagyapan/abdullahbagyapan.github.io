@@ -1,0 +1,804 @@
+---
+title: "RNNs & LSTMs: Teaching Machines to Remember"
+description: "Part 5 of the Deep Learning From Scratch series: how recurrent loops bring weight sharing across time, why Backpropagation Through Time breaks down under vanishing gradients, and how the LSTM's gated memory cell preserves long-term context—building RNN and LSTM forward and backward passes from scratch in NumPy."
+date: 2026-12-01
+tags: ["deep-learning", "machine-learning", "recurrent-neural-network", "long-short-term-memory", "sequence-modeling"]
+---
+
+*Welcome to Part 5 of our **Deep Learning From Scratch** series. In Part 4, we taught neural networks to see by sliding shared filters across 2D pixel grids. Today we leave static images behind and wire neurons back into themselves—exploring Recurrent Neural Networks and the gated memory conveyor belt of the LSTM.*
+
+---
+
+Read this sentence and fill in the blank:
+
+> *I grew up in Kyoto, spent ten years working in Tokyo, and still dream in ____.*
+
+You landed on **Japanese** almost immediately. You did not guess from the word `"in"` alone; you held onto clues from the very start of the sentence—`"Kyoto"` and `"Tokyo"`—and carried that context across a dozen intervening words.
+
+Convolutional Neural Networks conquered 2D space by assuming patterns live inside fixed local patches. Hand a standard MLP or CNN open-ended sequential data—language, speech, music, or sensor readings—and that assumption breaks in two ways:
+
+1. **Variable length:** Images can be cropped or padded to $32 \times 32$. A sentence might be three words long or three hundred, and a spoken phrase stretches unpredictably across time.
+2. **Order and persistent state:** `"Dog bites man"` and `"Man bites dog"` contain the exact same words. Meaning depends not just on *what* appears, but *when* it appears and what came before it.
+
+Between 1986 and 1999—starting with Rumelhart, Hinton, and Williams's recurrent formulation (1986), Jeffrey Elman's Simple Recurrent Network (1990), Sepp Hochreiter's mathematical diagnosis of vanishing gradients (1991), Hochreiter and Jürgen Schmidhuber's landmark **1997 LSTM paper**, and Felix Gers, Schmidhuber, and Fred Cummins's **1999 forget gate**—researchers solved sequential modeling by giving neural networks an explicit sense of memory.
+
+![Folded RNN loop unfolding across time steps with shared weights W_xh, W_hh, and W_hy](../../assets/blog/rnn_unfolded.svg)
+
+---
+
+## 1. The Recurrent Loop: Weight Sharing Across Time
+
+If a CNN shares weights across **space**, a **Recurrent Neural Network (RNN)** shares weights across **time**.
+
+Instead of swallowing an entire sequence at once, an RNN reads one input vector $x_t$ per time step and maintains a rolling internal summary called the **hidden state** $h_t$. At every step $t$, it blends the incoming input $x_t$ with its previous memory $h_{t-1}$ and projects the result into an optional prediction $y_t$:
+
+$$
+h_t = \tanh\!\big(x_t W_{xh} + h_{t-1} W_{hh} + b_h\big)
+$$
+
+$$
+y_t = h_t W_{hy} + b_y
+$$
+
+Unfold that loop across a sequence of length $T$, and the network resembles a deep feedforward stack laid on its side—except every single time step reuses the **exact same three weight matrices** ($W_{xh}$, $W_{hh}$, $W_{hy}$) and biases ($b_h$, $b_y$). Whether a sequence is 5 tokens long or 500, the parameter count stays identical.
+
+### What Sequence Training Data Looks Like
+
+Before raw text enters an RNN, it is tokenized into words or characters, mapped to integer IDs, and represented as one-hot vectors or learned vectors. For **next-token prediction** (language modeling), the target sequence $Y$ is simply the input sequence $X$ shifted one step to the right:
+
+| Time Step | Input<br />$(X_t)$ | Target<br />$(Y_t)$ | Role of Hidden State<br />$(h_t)$ |
+| :---: | :---: | :---: | :--- |
+| **1** | `the` | `cat` | Encodes sentence start + article |
+| **2** | `cat` | `sat` | Tracks singular animate subject |
+| **3** | `sat` | `on` | Combines subject + past-tense verb |
+| **4** | `on` | `mat` | Expects a physical surface noun |
+
+Because inputs and outputs can attach at any step along the unfolded chain, the same recurrent cell adapts cleanly across four task shapes: **many-to-one** (sequence classification), **one-to-many** (sequence generation from a seed vector), **synced many-to-many** (next-token prediction, tagging), and **encoder–decoder** (mapping one sequence to another of different length).
+
+---
+
+## 2. Backpropagation Through Time (BPTT) and the Vanishing Gradient Wall
+
+In Part 4, we saw that sharing a $5 \times 5$ filter across 784 image positions did not break backpropagation—the chain rule simply summed all 784 local gradient votes into one update for the kernel.
+
+RNNs train by the exact same principle, called **Backpropagation Through Time (BPTT)**.
+
+During the forward pass, the weights stay completely **frozen** from step $1$ to step $T$ while the hidden state $h_t$ evolves. We compute a loss $L_t$ at each step and sum them into a total sequence loss $L = \sum_{t=1}^{T} L_t$. We do **not** update weights mid-sequence—changing $W_{hh}$ halfway through would invalidate the cached hidden states from the forward pass. Instead, BPTT walks backward from $t = T$ down to $t = 1$:
+
+**1. Dual credit assignment:** At time step $t$, hidden state $h_t$ receives blame through **two paths**—its direct mistake on the current output $y_t$, plus delayed blame flowing backward from step $t + 1$:
+
+$$
+\delta_t = \Big(\underbrace{\delta_t^{\text{out}} W_{hy}^T}_{\text{blame from step } t} + \underbrace{\delta_{t+1} W_{hh}^T}_{\text{blame from step } t+1}\Big) \odot \big(1 - h_t^2\big)
+$$
+
+**2. Accumulate across time:** Because every time step shares the same parameters, every step's local gradient vote is summed into one gradient per weight matrix:
+
+$$
+\frac{\partial L}{\partial W_{hh}} = \sum_{t=1}^{T} h_{t-1}^T \delta_t
+$$
+
+**3. Single optimizer step:** Once step $1$ finishes, all parameters update once. *(For very long streams, **Truncated BPTT** chunks the sequence into fixed windows—carrying $h_t$ forward across chunks while running backward passes over each window.)*
+
+### Why Vanilla RNNs Suffer From Short-Term Amnesia
+
+Unrolling the chain rule between a late step $T$ and an early step $1$ exposes the mathematical wall that Sepp Hochreiter proved in his 1991 diploma thesis:
+
+$$
+\frac{\partial h_T}{\partial h_1} = \prod_{k=2}^{T} \frac{\partial h_k}{\partial h_{k-1}} = \prod_{k=2}^{T} \operatorname{diag}\!\big(1 - h_k^2\big)\, W_{hh}^T
+$$
+
+Look closely at the two factors multiplied together $T - 1$ times:
+
+- **The $\tanh$ derivative ($1 - h_k^2$):** Its maximum value is $1.0$, and only at the exact origin $z = 0$. At $z = 1$, the slope drops to $0.42$; at $z = 2$, it collapses to $0.07$. (Sigmoid is even harsher—its derivative peaks at just $0.25$.)
+- **The recurrent matrix ($W_{hh}$):** Multiplying by the exact same matrix at every step behaves like raising its largest singular value $\lambda$ to the $(T - 1)$-th power.
+
+If those combined factors fall below $1$, the gradient shrinks exponentially toward zero (**vanishing gradient**). Across just 20 steps, $(0.4)^{20} \approx 10^{-8}$. By the time the error signal from `"Japanese"` reaches `"Kyoto"`, it has dissolved into floating-point dust—so early steps stop learning.
+
+Conversely, if $\lambda > 1$, the product explodes exponentially (**exploding gradient**). Dropping the squashing nonlinearity entirely does not rescue the loop either: without a bound like $\tanh$, feeding $h_t$ back into itself step after step causes states and gradients to diverge. Engineers can cap exploding gradients with **gradient clipping**, but clipping cannot resurrect a gradient that has already vanished.
+
+Fixing memory in sequences required changing the cell's internal wiring itself.
+
+---
+
+## 3. Anatomy of the LSTM (1997)
+
+In 1997, Sepp Hochreiter and Jürgen Schmidhuber broke the vanishing gradient wall with the **Long Short-Term Memory (LSTM)** network.
+
+Their core invention—originally called the **Constant Error Carousel (CEC)**—was disarmingly clean. Instead of forcing long-term memory through repeated matrix multiplications and $\tanh$ squashing at every time step, an LSTM splits memory into two separate tracks:
+
+- **Cell State ($C_t$):** A linear long-term memory conveyor belt running straight across time. Information enters and exits primarily through **addition** rather than repeated matrix squashing.
+- **Hidden State ($h_t$):** Short-term working memory exposed to the output layer and used to compute the next step's gate decisions.
+
+![Internal architecture of an LSTM cell showing the top Cell State highway regulated by Forget, Input, and Output gates](../../assets/blog/lstm_cell.svg)
+
+To regulate what rides on the conveyor belt, an LSTM cell packs four interacting layers driven by the concatenated vector $z_t = [x_t, h_{t-1}]$. Three of them use **sigmoid** ($\sigma$) gates outputting values in $(0, 1)$—soft switches where $0$ blocks everything and $1$ lets everything pass through:
+
+**1. Forget Gate ($f_t$)** — *What old context should be erased?*
+
+$$
+f_t = \sigma(z_t W_f + b_f)
+$$
+
+**2. Input Gate ($i_t$) & Candidate Memory ($g_t$)** — *What new context should be written?*
+
+$$
+i_t = \sigma(z_t W_i + b_i), \qquad g_t = \tanh(z_t W_g + b_g)
+$$
+
+**3. Cell State Update ($C_t$)** — *The additive conveyor belt:*
+
+$$
+C_t = f_t \odot C_{t-1} + i_t \odot g_t
+$$
+
+**4. Output Gate ($o_t$) & Hidden State ($h_t$)** — *What slice of memory matters right now?*
+
+$$
+o_t = \sigma(z_t W_o + b_o), \qquad h_t = o_t \odot \tanh(C_t)
+$$
+
+Now differentiate the cell state with respect to the previous time step:
+
+$$
+\frac{\partial C_t}{\partial C_{t-1}} = f_t
+$$
+
+No $W_{hh}$ matrix multiplication. No $\tanh'(z)$ squashing directly on the highway. When the network learns to keep a clue alive by setting $f_t \approx 1$, error gradients ride backward across hundreds of time steps almost completely intact.
+
+### From the 1997 Paper to the Standard LSTM (1999)
+
+Just like LeNet-5, the textbook LSTM took its final form shortly after the original paper through two crucial refinements by **Felix Gers, Jürgen Schmidhuber, and Fred Cummins (1999)**:
+
+- **The Forget Gate (1999):** Hochreiter and Schmidhuber's original 1997 cell fixed $f_t \equiv 1$ permanently, which meant cell states could never clear stale memories and grew unbounded on continuous streams. Adding the learnable forget gate in 1999 (*"Learning to Forget: Continual Prediction with LSTM"*) let cells reset themselves once a sub-sequence ended.
+- **Positive forget-bias initialization (1999):** In the same work, Gers et al. initialized the forget gate bias to a positive value (such as $b_f = 1.0$), starting every forget gate open ($\sigma(1) \approx 0.73$) so the gradient highway stays intact during early epochs while the network learns what to keep.
+- **Full BPTT vs. 1997 truncated gradients:** To keep their original online update strictly $O(1)$ per weight and time step, Hochreiter and Schmidhuber truncated gradients outside the Constant Error Carousel; standard implementations today backpropagate exact gradients through all four gates via full BPTT.
+
+### Vanilla RNN vs. LSTM at a Glance
+
+| Feature | Vanilla RNN | LSTM |
+| :--- | :---: | :---: |
+| **Memory structure** | Single hidden state<br />$(h_t)$ | Cell state $(C_t)$<br />+ hidden state $(h_t)$ |
+| **Gradient highway** | None<br />(repeated $W_{hh}$ & $\tanh'$ decay) | Additive cell state<br />$(\partial C_t / \partial C_{t-1} = f_t)$ |
+| **Effective context** | ~10–20 steps | Hundreds of steps |
+| **Recurrent parameters** | $(D + H)H + H$<br />$(1\times)$ | $4[(D + H)H + H]$<br />$(4\times)$ |
+| **Practical sweet spot** | Short sequences,<br />teaching BPTT | Long-range dependencies:<br />text, speech, time-series |
+
+---
+
+## 4. Coding Vanilla RNN and LSTM From Scratch in NumPy
+
+Let's implement both `VanillaRNN` and `LSTM`—including their full `forward` passes and exact Backpropagation Through Time (`backward`) passes—in pure NumPy. In `LSTM`, we pack all four gate projections `[f, i, g, o]` into a single matrix `W` of shape `(D + H, 4H)` so each time step runs as one clean matrix multiply.
+
+```python
+import numpy as np
+
+
+def sigmoid(x: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-np.clip(x, -500.0, 500.0)))
+
+
+class VanillaRNN:
+    def __init__(self, input_dim: int, hidden_dim: int, output_dim: int, rng=None):
+        rng = rng or np.random.default_rng(42)
+        self.input_dim = input_dim
+        self.hidden_dim = hidden_dim
+        self.output_dim = output_dim
+
+        bound_in = 1.0 / np.sqrt(input_dim + hidden_dim)
+        bound_out = 1.0 / np.sqrt(hidden_dim)
+
+        self.W_xh = rng.uniform(-bound_in, bound_in, size=(input_dim, hidden_dim))
+        self.W_hh = rng.uniform(-bound_in, bound_in, size=(hidden_dim, hidden_dim))
+        self.b_h = np.zeros(hidden_dim)
+
+        self.W_hy = rng.uniform(-bound_out, bound_out, size=(hidden_dim, output_dim))
+        self.b_y = np.zeros(output_dim)
+
+        self.cache = None
+        self.last_h = None
+
+    def forward(self, X: np.ndarray, h0: np.ndarray | None = None) -> np.ndarray:
+        """
+        X shape:   (N, T, D)
+        out shape: (N, T, O)
+        """
+        N, T, _ = X.shape
+        h_prev = np.zeros((N, self.hidden_dim)) if h0 is None else h0.copy()
+        h_states = [h_prev]
+        ys = np.zeros((N, T, self.output_dim))
+
+        for t in range(T):
+            x_t = X[:, t, :]
+            h_t = np.tanh(x_t @ self.W_xh + h_prev @ self.W_hh + self.b_h)
+            ys[:, t, :] = h_t @ self.W_hy + self.b_y
+            h_states.append(h_t)
+            h_prev = h_t
+
+        self.cache = (X, h_states)
+        self.last_h = h_prev
+        return ys
+
+    def backward(self, dY: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        """Backpropagation Through Time (BPTT) accumulating gradients across all T steps."""
+        X, h_states = self.cache
+        N, T, _ = X.shape
+
+        dX = np.zeros_like(X)
+        dW_xh = np.zeros_like(self.W_xh)
+        dW_hh = np.zeros_like(self.W_hh)
+        db_h = np.zeros_like(self.b_h)
+        dW_hy = np.zeros_like(self.W_hy)
+        db_y = np.zeros_like(self.b_y)
+        dh_next = np.zeros((N, self.hidden_dim))
+
+        for t in reversed(range(T)):
+            dy_t = dY[:, t, :]
+            h_t = h_states[t + 1]
+            h_prev = h_states[t]
+            x_t = X[:, t, :]
+
+            dW_hy += h_t.T @ dy_t
+            db_y += np.sum(dy_t, axis=0)
+
+            # Dual blame: immediate output error + future recurrent error
+            dh = dy_t @ self.W_hy.T + dh_next
+            dz = dh * (1.0 - h_t ** 2)
+
+            dW_xh += x_t.T @ dz
+            dW_hh += h_prev.T @ dz
+            db_h += np.sum(dz, axis=0)
+
+            dX[:, t, :] = dz @ self.W_xh.T
+            dh_next = dz @ self.W_hh.T
+
+        grads = {"W_xh": dW_xh, "W_hh": dW_hh, "b_h": db_h, "W_hy": dW_hy, "b_y": db_y}
+        return dX, grads
+
+    @property
+    def recurrent_params(self) -> int:
+        return self.W_xh.size + self.W_hh.size + self.b_h.size
+
+    @property
+    def num_params(self) -> int:
+        return self.recurrent_params + self.W_hy.size + self.b_y.size
+
+
+class LSTM:
+    def __init__(self, input_dim: int, hidden_dim: int, output_dim: int, rng=None):
+        rng = rng or np.random.default_rng(42)
+        self.input_dim = input_dim
+        self.hidden_dim = hidden_dim
+        self.output_dim = output_dim
+
+        concat_dim = input_dim + hidden_dim
+        bound_in = 1.0 / np.sqrt(concat_dim)
+        bound_out = 1.0 / np.sqrt(hidden_dim)
+
+        # Packed gate weights ordered as [forget, input, candidate, output]
+        self.W = rng.uniform(-bound_in, bound_in, size=(concat_dim, 4 * hidden_dim))
+        self.b = np.zeros(4 * hidden_dim)
+        self.b[:hidden_dim] = 1.0  # Keep forget gates open at epoch 1
+
+        self.W_hy = rng.uniform(-bound_out, bound_out, size=(hidden_dim, output_dim))
+        self.b_y = np.zeros(output_dim)
+
+        self.cache = None
+        self.last_h = None
+        self.last_c = None
+
+    def forward(
+        self,
+        X: np.ndarray,
+        h0: np.ndarray | None = None,
+        c0: np.ndarray | None = None,
+    ) -> np.ndarray:
+        """
+        X shape:   (N, T, D)
+        out shape: (N, T, O)
+        """
+        N, T, _ = X.shape
+        H = self.hidden_dim
+        h_prev = np.zeros((N, H)) if h0 is None else h0.copy()
+        c_prev = np.zeros((N, H)) if c0 is None else c0.copy()
+
+        steps = []
+        ys = np.zeros((N, T, self.output_dim))
+
+        for t in range(T):
+            x_t = X[:, t, :]
+            z_t = np.concatenate([x_t, h_prev], axis=1)  # (N, D + H)
+            gates = z_t @ self.W + self.b                # (N, 4H)
+
+            f_t = sigmoid(gates[:, 0:H])
+            i_t = sigmoid(gates[:, H : 2 * H])
+            g_t = np.tanh(gates[:, 2 * H : 3 * H])
+            o_t = sigmoid(gates[:, 3 * H : 4 * H])
+
+            # Additive cell state highway
+            c_t = f_t * c_prev + i_t * g_t
+            tanh_c = np.tanh(c_t)
+            h_t = o_t * tanh_c
+
+            ys[:, t, :] = h_t @ self.W_hy + self.b_y
+            steps.append((z_t, f_t, i_t, g_t, o_t, c_prev, tanh_c, h_t))
+            h_prev, c_prev = h_t, c_t
+
+        self.cache = (X.shape, steps)
+        self.last_h, self.last_c = h_prev, c_prev
+        return ys
+
+    def backward(self, dY: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        """BPTT through the LSTM's gated cell highway."""
+        (N, T, D), steps = self.cache
+        H = self.hidden_dim
+
+        dX = np.zeros((N, T, D))
+        dW = np.zeros_like(self.W)
+        db = np.zeros_like(self.b)
+        dW_hy = np.zeros_like(self.W_hy)
+        db_y = np.zeros_like(self.b_y)
+
+        dh_next = np.zeros((N, H))
+        dc_next = np.zeros((N, H))
+
+        for t in reversed(range(T)):
+            z_t, f_t, i_t, g_t, o_t, c_prev, tanh_c, h_t = steps[t]
+            dy_t = dY[:, t, :]
+
+            dW_hy += h_t.T @ dy_t
+            db_y += np.sum(dy_t, axis=0)
+
+            dh = dy_t @ self.W_hy.T + dh_next
+            do = dh * tanh_c
+            dc = dh * o_t * (1.0 - tanh_c ** 2) + dc_next
+
+            # Clean gradient highway: dc flows straight back through f_t
+            df = dc * c_prev
+            di = dc * g_t
+            dg = dc * i_t
+            dc_next = dc * f_t
+
+            dgates = np.concatenate(
+                [
+                    df * f_t * (1.0 - f_t),
+                    di * i_t * (1.0 - i_t),
+                    dg * (1.0 - g_t ** 2),
+                    do * o_t * (1.0 - o_t),
+                ],
+                axis=1,
+            )
+
+            dW += z_t.T @ dgates
+            db += np.sum(dgates, axis=0)
+
+            dz = dgates @ self.W.T
+            dX[:, t, :] = dz[:, :D]
+            dh_next = dz[:, D:]
+
+        grads = {"W": dW, "b": db, "W_hy": dW_hy, "b_y": db_y}
+        return dX, grads
+
+    @property
+    def recurrent_params(self) -> int:
+        return self.W.size + self.b.size
+
+    @property
+    def num_params(self) -> int:
+        return self.recurrent_params + self.W_hy.size + self.b_y.size
+
+
+if __name__ == "__main__":
+    rng = np.random.default_rng(0)
+    dummy_seq = rng.normal(size=(4, 10, 16))  # (batch=4, seq_len=10, dim=16)
+
+    rnn = VanillaRNN(input_dim=16, hidden_dim=32, output_dim=16)
+    lstm = LSTM(input_dim=16, hidden_dim=32, output_dim=16)
+
+    rnn_out = rnn.forward(dummy_seq)
+    lstm_out = lstm.forward(dummy_seq)
+
+    dX_rnn, _ = rnn.backward(np.ones_like(rnn_out))
+    dX_lstm, _ = lstm.backward(np.ones_like(lstm_out))
+
+    print(f"Input batch        -> {dummy_seq.shape}")
+    print(f"VanillaRNN output  -> {rnn_out.shape} | dX: {dX_rnn.shape}")
+    print(f"LSTM output        -> {lstm_out.shape} | dX: {dX_lstm.shape}")
+    print(f"\nRecurrent cell params -> RNN: {rnn.recurrent_params:,} | LSTM: {lstm.recurrent_params:,} ({lstm.recurrent_params / rnn.recurrent_params:.1f}x)")
+    print(f"Total model params    -> RNN: {rnn.num_params:,} | LSTM: {lstm.num_params:,}")
+```
+
+Run that script and watch the exact $4.0\times$ parameter ratio between the vanilla recurrent cell and the four-gate LSTM appear right in the console:
+
+```text
+Input batch        -> (4, 10, 16)
+VanillaRNN output  -> (4, 10, 16) | dX: (4, 10, 16)
+LSTM output        -> (4, 10, 16) | dX: (4, 10, 16)
+
+Recurrent cell params -> RNN: 1,568 | LSTM: 6,272 (4.0x)
+Total model params    -> RNN: 2,096 | LSTM: 6,800
+```
+
+Look closely at `LSTM.backward`: `dc_next = dc * f_t`. That single line is the entire secret of the Constant Error Carousel. While `VanillaRNN.backward` forces `dh_next` through `(1.0 - h_t ** 2)` and `self.W_hh.T` at every step, `LSTM.backward` gives `dc` a direct linear lane straight back to step $0$.
+
+---
+
+## 5. End of the Quiet Era—and the Spark Waiting in 2012
+
+Step back to the year 2000 and look at what the Neural Net Chill had quietly produced.
+
+Despite frozen grants and widespread skepticism, researchers had already solved the two hardest structural problems in machine learning: **LeNet-5 (1998)** taught neural networks to respect 2D **space**, and the **LSTM (1997–1999)** taught them to remember across **time**.
+
+Yet for another decade, deep neural networks stayed on the sidelines while Support Vector Machines (SVMs) and hand-crafted feature pipelines dominated benchmarks. The missing pieces were no longer theoretical—they were **scale**, **hardware**, and a few decisive training tricks:
+
+1. **The compute and data ceiling:** Training deep CNNs on full-resolution color photographs—or stepping deep LSTMs through long sequences via `for t in range(T):`—crawled on turn-of-the-century CPUs, while small datasets caused larger networks to memorize noise instead of generalizing.
+2. **Saturating activations and overfitting at depth:** Classic $\tanh$ and sigmoid units still slowed convergence in deep feedforward stacks, and adding millions of parameters demanded stronger regularization before deep networks could outrun classical methods.
+
+That twelve-year wait ended abruptly in **2012**, when two forces collided: **ImageNet** (1.2 million labeled photographs across 1,000 categories) and programmable **NVIDIA gaming GPUs**.
+
+In **Part 6**, we leave Act II behind and enter **The GPU Ignition**—building **AlexNet (2012)**, the deep GPU-trained CNN that swapped saturating activations for **ReLU**, introduced **Dropout** to curb overfitting, and won the ImageNet challenge by a massive margin to trigger the modern deep learning boom.
+
+---
+
+## 6. Try It Yourself
+
+Edit the code below and click **[run]** to execute real Python + NumPy right in your browser. Watch gradients vanish in **Vanishing Grad**, train a pure-NumPy LSTM on next-character prediction in **Char-LM**, or verify both `VanillaRNN.backward` and `LSTM.backward` with finite differences in **Grad Check**.
+
+export const rnnModuleCode = `import numpy as np
+
+
+def sigmoid(x: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-np.clip(x, -500.0, 500.0)))
+
+
+class VanillaRNN:
+    def __init__(self, input_dim: int, hidden_dim: int, output_dim: int, rng=None):
+        rng = rng or np.random.default_rng(42)
+        self.input_dim = input_dim
+        self.hidden_dim = hidden_dim
+        self.output_dim = output_dim
+
+        bound_in = 1.0 / np.sqrt(input_dim + hidden_dim)
+        bound_out = 1.0 / np.sqrt(hidden_dim)
+
+        self.W_xh = rng.uniform(-bound_in, bound_in, size=(input_dim, hidden_dim))
+        self.W_hh = rng.uniform(-bound_in, bound_in, size=(hidden_dim, hidden_dim))
+        self.b_h = np.zeros(hidden_dim)
+
+        self.W_hy = rng.uniform(-bound_out, bound_out, size=(hidden_dim, output_dim))
+        self.b_y = np.zeros(output_dim)
+
+        self.cache = None
+        self.last_h = None
+
+    def forward(self, X: np.ndarray, h0: np.ndarray | None = None) -> np.ndarray:
+        N, T, _ = X.shape
+        h_prev = np.zeros((N, self.hidden_dim)) if h0 is None else h0.copy()
+        h_states = [h_prev]
+        ys = np.zeros((N, T, self.output_dim))
+
+        for t in range(T):
+            x_t = X[:, t, :]
+            h_t = np.tanh(x_t @ self.W_xh + h_prev @ self.W_hh + self.b_h)
+            ys[:, t, :] = h_t @ self.W_hy + self.b_y
+            h_states.append(h_t)
+            h_prev = h_t
+
+        self.cache = (X, h_states)
+        self.last_h = h_prev
+        return ys
+
+    def backward(self, dY: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        X, h_states = self.cache
+        N, T, _ = X.shape
+
+        dX = np.zeros_like(X)
+        dW_xh = np.zeros_like(self.W_xh)
+        dW_hh = np.zeros_like(self.W_hh)
+        db_h = np.zeros_like(self.b_h)
+        dW_hy = np.zeros_like(self.W_hy)
+        db_y = np.zeros_like(self.b_y)
+        dh_next = np.zeros((N, self.hidden_dim))
+
+        for t in reversed(range(T)):
+            dy_t = dY[:, t, :]
+            h_t = h_states[t + 1]
+            h_prev = h_states[t]
+            x_t = X[:, t, :]
+
+            dW_hy += h_t.T @ dy_t
+            db_y += np.sum(dy_t, axis=0)
+
+            dh = dy_t @ self.W_hy.T + dh_next
+            dz = dh * (1.0 - h_t ** 2)
+
+            dW_xh += x_t.T @ dz
+            dW_hh += h_prev.T @ dz
+            db_h += np.sum(dz, axis=0)
+
+            dX[:, t, :] = dz @ self.W_xh.T
+            dh_next = dz @ self.W_hh.T
+
+        grads = {"W_xh": dW_xh, "W_hh": dW_hh, "b_h": db_h, "W_hy": dW_hy, "b_y": db_y}
+        return dX, grads
+
+    @property
+    def recurrent_params(self) -> int:
+        return self.W_xh.size + self.W_hh.size + self.b_h.size
+
+    @property
+    def num_params(self) -> int:
+        return self.recurrent_params + self.W_hy.size + self.b_y.size
+
+
+class LSTM:
+    def __init__(self, input_dim: int, hidden_dim: int, output_dim: int, rng=None):
+        rng = rng or np.random.default_rng(42)
+        self.input_dim = input_dim
+        self.hidden_dim = hidden_dim
+        self.output_dim = output_dim
+
+        concat_dim = input_dim + hidden_dim
+        bound_in = 1.0 / np.sqrt(concat_dim)
+        bound_out = 1.0 / np.sqrt(hidden_dim)
+
+        self.W = rng.uniform(-bound_in, bound_in, size=(concat_dim, 4 * hidden_dim))
+        self.b = np.zeros(4 * hidden_dim)
+        self.b[:hidden_dim] = 1.0
+
+        self.W_hy = rng.uniform(-bound_out, bound_out, size=(hidden_dim, output_dim))
+        self.b_y = np.zeros(output_dim)
+
+        self.cache = None
+        self.last_h = None
+        self.last_c = None
+
+    def forward(
+        self,
+        X: np.ndarray,
+        h0: np.ndarray | None = None,
+        c0: np.ndarray | None = None,
+    ) -> np.ndarray:
+        N, T, _ = X.shape
+        H = self.hidden_dim
+        h_prev = np.zeros((N, H)) if h0 is None else h0.copy()
+        c_prev = np.zeros((N, H)) if c0 is None else c0.copy()
+
+        steps = []
+        ys = np.zeros((N, T, self.output_dim))
+
+        for t in range(T):
+            x_t = X[:, t, :]
+            z_t = np.concatenate([x_t, h_prev], axis=1)
+            gates = z_t @ self.W + self.b
+
+            f_t = sigmoid(gates[:, 0:H])
+            i_t = sigmoid(gates[:, H : 2 * H])
+            g_t = np.tanh(gates[:, 2 * H : 3 * H])
+            o_t = sigmoid(gates[:, 3 * H : 4 * H])
+
+            c_t = f_t * c_prev + i_t * g_t
+            tanh_c = np.tanh(c_t)
+            h_t = o_t * tanh_c
+
+            ys[:, t, :] = h_t @ self.W_hy + self.b_y
+            steps.append((z_t, f_t, i_t, g_t, o_t, c_prev, tanh_c, h_t))
+            h_prev, c_prev = h_t, c_t
+
+        self.cache = (X.shape, steps)
+        self.last_h, self.last_c = h_prev, c_prev
+        return ys
+
+    def backward(self, dY: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        (N, T, D), steps = self.cache
+        H = self.hidden_dim
+
+        dX = np.zeros((N, T, D))
+        dW = np.zeros_like(self.W)
+        db = np.zeros_like(self.b)
+        dW_hy = np.zeros_like(self.W_hy)
+        db_y = np.zeros_like(self.b_y)
+
+        dh_next = np.zeros((N, H))
+        dc_next = np.zeros((N, H))
+
+        for t in reversed(range(T)):
+            z_t, f_t, i_t, g_t, o_t, c_prev, tanh_c, h_t = steps[t]
+            dy_t = dY[:, t, :]
+
+            dW_hy += h_t.T @ dy_t
+            db_y += np.sum(dy_t, axis=0)
+
+            dh = dy_t @ self.W_hy.T + dh_next
+            do = dh * tanh_c
+            dc = dh * o_t * (1.0 - tanh_c ** 2) + dc_next
+
+            df = dc * c_prev
+            di = dc * g_t
+            dg = dc * i_t
+            dc_next = dc * f_t
+
+            dgates = np.concatenate(
+                [
+                    df * f_t * (1.0 - f_t),
+                    di * i_t * (1.0 - i_t),
+                    dg * (1.0 - g_t ** 2),
+                    do * o_t * (1.0 - o_t),
+                ],
+                axis=1,
+            )
+
+            dW += z_t.T @ dgates
+            db += np.sum(dgates, axis=0)
+
+            dz = dgates @ self.W.T
+            dX[:, t, :] = dz[:, :D]
+            dh_next = dz[:, D:]
+
+        grads = {"W": dW, "b": db, "W_hy": dW_hy, "b_y": db_y}
+        return dX, grads
+
+    @property
+    def recurrent_params(self) -> int:
+        return self.W.size + self.b.size
+
+    @property
+    def num_params(self) -> int:
+        return self.recurrent_params + self.W_hy.size + self.b_y.size`;
+
+export const vanishingGradMainCode = `import numpy as np
+from rnn_lstm import VanillaRNN, LSTM
+
+# Send a single error signal at the final step t=T-1 and measure
+# how strongly that gradient reaches earlier inputs t=0..T-1
+T, D, H, O = 30, 8, 24, 4
+rng = np.random.default_rng(7)
+X = rng.normal(size=(1, T, D))
+
+rnn = VanillaRNN(D, H, O, rng=np.random.default_rng(1))
+lstm = LSTM(D, H, O, rng=np.random.default_rng(1))
+
+# Inject error ONLY at the last time step
+dY = np.zeros((1, T, O))
+dY[:, -1, :] = 1.0
+
+rnn.forward(X)
+dX_rnn, _ = rnn.backward(dY)
+
+lstm.forward(X)
+dX_lstm, _ = lstm.backward(dY)
+
+print(f"Gradient norm ||dL_T / dx_t|| flowing back from step t={T - 1}:\\n")
+print(f"{'Step t':>6} | {'Steps back':>10} | {'Vanilla RNN':>13} | {'LSTM':>13}")
+print("-" * 52)
+for t in [29, 25, 20, 15, 10, 5, 0]:
+    n_rnn = np.linalg.norm(dX_rnn[0, t])
+    n_lstm = np.linalg.norm(dX_lstm[0, t])
+    print(f"{t:>6} | {T - 1 - t:>10} | {n_rnn:>13.3e} | {n_lstm:>13.3e}")
+
+ratio = np.linalg.norm(dX_lstm[0, 0]) / (np.linalg.norm(dX_rnn[0, 0]) + 1e-30)
+print(f"\\nAt step t=0, LSTM preserves {ratio:,.1f}x more gradient than Vanilla RNN.")`;
+
+export const charLmMainCode = `import numpy as np
+from rnn_lstm import LSTM
+
+# Next-character prediction: target Y is input X shifted right by 1
+text = "the cat sat on the mat. "
+vocab = sorted(set(text))
+char_to_ix = {ch: i for i, ch in enumerate(vocab)}
+ix_to_char = {i: ch for i, ch in enumerate(vocab)}
+V = len(vocab)
+
+inputs = [char_to_ix[ch] for ch in text[:-1]]
+targets = [char_to_ix[ch] for ch in text[1:]]
+T = len(inputs)
+
+X = np.zeros((1, T, V))
+for t, idx in enumerate(inputs):
+    X[0, t, idx] = 1.0
+
+model = LSTM(input_dim=V, hidden_dim=24, output_dim=V, rng=np.random.default_rng(42))
+params = {"W": model.W, "b": model.b, "W_hy": model.W_hy, "b_y": model.b_y}
+mem = {k: np.zeros_like(v) for k, v in params.items()}
+
+
+def sample_text(seed_char: str, length: int) -> str:
+    h = np.zeros((1, model.hidden_dim))
+    c = np.zeros((1, model.hidden_dim))
+    idx = char_to_ix[seed_char]
+    out = [seed_char]
+    for _ in range(length - 1):
+        x_step = np.zeros((1, 1, V))
+        x_step[0, 0, idx] = 1.0
+        logits = model.forward(x_step, h0=h, c0=c)
+        h, c = model.last_h, model.last_c
+        idx = int(np.argmax(logits[0, 0]))
+        out.append(ix_to_char[idx])
+    return "".join(out)
+
+
+print(f"Vocab ({V} chars): {''.join(vocab)!r}")
+print(f"Target text    : {text!r}\\n")
+
+lr = 0.1
+for epoch in range(1, 201):
+    logits = model.forward(X)
+    shifted = logits - np.max(logits, axis=-1, keepdims=True)
+    probs = np.exp(shifted) / np.sum(np.exp(shifted), axis=-1, keepdims=True)
+
+    loss = -np.mean(np.log(probs[0, np.arange(T), targets] + 1e-12))
+
+    dY = probs.copy()
+    dY[0, np.arange(T), targets] -= 1.0
+    dY /= T
+
+    _, grads = model.backward(dY)
+
+    # Gradient clipping + Adagrad update once per sequence
+    for k in params:
+        g = np.clip(grads[k], -5.0, 5.0)
+        mem[k] += g * g
+        params[k] -= lr * g / np.sqrt(mem[k] + 1e-8)
+
+    if epoch in (1, 10, 20, 35, 100, 200):
+        gen = sample_text(text[0], len(text))
+        print(f"Epoch {epoch:>3} | loss: {loss:.4f} | sample: {gen!r}")`;
+
+export const gradCheckMainCode = `import numpy as np
+from rnn_lstm import VanillaRNN, LSTM
+
+
+def check_model(name: str, model, X: np.ndarray, upstream: np.ndarray) -> bool:
+    model.forward(X)
+    dX, grads = model.backward(upstream)
+
+    def numerical_grad(arr: np.ndarray, eps: float = 1e-6) -> np.ndarray:
+        grad = np.zeros_like(arr)
+        for idx in np.ndindex(arr.shape):
+            orig = arr[idx]
+            arr[idx] = orig + eps
+            loss_plus = np.sum(model.forward(X) * upstream)
+            arr[idx] = orig - eps
+            loss_minus = np.sum(model.forward(X) * upstream)
+            arr[idx] = orig
+            grad[idx] = (loss_plus - loss_minus) / (2.0 * eps)
+        return grad
+
+    print(f"Finite-difference BPTT check ({name}):")
+    checks = [("X", dX, X), *((k, g, getattr(model, k)) for k, g in grads.items())]
+    max_err = 0.0
+
+    for key, analytic, target in checks:
+        err = np.max(np.abs(analytic - numerical_grad(target)))
+        max_err = max(max_err, err)
+        expr = f"|d{key}_analytic - d{key}_numeric|"
+        print(f"  max {expr:<31} = {err:.2e}")
+
+    ok = max_err < 1e-7
+    print("  Status:", "PASS" if ok else "FAIL", "\\n")
+    return ok
+
+
+rng = np.random.default_rng(7)
+X = rng.normal(size=(2, 5, 3))
+upstream = rng.normal(size=(2, 5, 2))
+
+rnn = VanillaRNN(input_dim=3, hidden_dim=4, output_dim=2, rng=np.random.default_rng(3))
+lstm = LSTM(input_dim=3, hidden_dim=4, output_dim=2, rng=np.random.default_rng(3))
+
+check_model("VanillaRNN", rnn, X, upstream)
+check_model("LSTM", lstm, X, upstream)`;
+
+<PythonRunner
+  title="rnn_lstm"
+  entrypoint="main.py"
+  packages={["numpy"]}
+  files={[
+    { name: "main.py", code: vanishingGradMainCode },
+    { name: "rnn_lstm.py", code: rnnModuleCode },
+  ]}
+  presets={[
+    { label: "Vanishing Grad", code: vanishingGradMainCode },
+    { label: "Char-LM", code: charLmMainCode },
+    { label: "Grad Check", code: gradCheckMainCode },
+  ]}
+/>
