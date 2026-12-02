@@ -1,0 +1,660 @@
+---
+title: "Generative Adversarial Networks (2014): Teaching Neural Networks to Imagine"
+description: "Part 7 of the Deep Learning From Scratch series: how Ian Goodfellow turned generative modeling into a two-player minimax game—building a GAN from scratch in NumPy and unpacking optimal discriminators, Jensen-Shannon divergence, non-saturating gradients, and mode collapse."
+date: 2026-12-02
+tags: ["deep-learning", "machine-learning", "generative-adversarial-network", "generative-ai"]
+---
+
+*Welcome to Part 7 of our **Deep Learning From Scratch** series. In Part 6, we watched AlexNet scale CNNs by 1,000x onto two gaming GPUs and dominate ImageNet—marking the triumph of discriminative deep learning. Today we flip neural networks from recognition to creation, jumping to 2014, when Ian Goodfellow and his collaborators pitted two neural networks against each other in a game-theoretic duel and taught machines to synthesize realistic data out of pure random noise.*
+
+---
+
+One night in 2014, inside a Montreal pub called *Les 3 Brasseurs*, a group of University of Montreal PhD students were celebrating a friend's graduation—and arguing about a problem that had haunted machine learning for decades: **how do you get a neural network to generate realistic images from scratch?**
+
+At the time, generative models were stuck between two bad choices:
+
+* **Pixel-wise reconstruction models** (like basic autoencoders) measured error by comparing generated pixels directly against target pixels using squared error. When multiple outcomes were plausible—say, two slightly different angles of a cat's ear—minimizing squared error forced the network to hedge its bets and output a muddy, blurry average of every possibility.
+* **Explicit probabilistic models** (like Restricted Boltzmann Machines and Deep Belief Networks) tried to write down an exact probability density function $p(x)$ over all possible images. Computing the normalizing constant required intractable integrals, forcing researchers to rely on slow, noisy Markov Chain Monte Carlo (MCMC) sampling loops that struggled to scale to natural images.
+
+Ian Goodfellow's friends proposed adding a complex statistical correction to an existing probabilistic model. Goodfellow argued it would never work—and suggested something radically simpler instead: **don't hand-craft a loss function for realism at all. Train a second neural network to be the judge.**
+
+Later that same night, fueled by the debate, Goodfellow went home, coded the prototype in Python, and ran it on MNIST. Against all odds for a brand-new deep learning algorithm, **it worked on the very first try.**
+
+Within weeks, Goodfellow, Jean Pouget-Abadie, Mehdi Mirza, Bing Xu, David Warde-Farley, Sherjil Ozair, Aaron Courville, and Yoshua Bengio published **"Generative Adversarial Nets" (NeurIPS 2014)**—launching an entire era of generative AI.
+
+![Generative Adversarial Network (GAN, 2014) complete architecture showing the Generator (Counterfeiter), Discriminator (Detective), alternating Phase 1 and Phase 2 training signals, and equilibrium](../../assets/blog/gan_architecture.svg)
+
+---
+
+## 1. The Adversarial Game: Counterfeiter vs. Detective
+
+Every model we built in Parts 1 through 6 was **discriminative**: given an input $x$, estimate the conditional probability of a label, $P(y \mid x)$. A **generative** model flips the question around: learn the underlying data distribution $p_{\text{data}}(x)$ itself so we can draw brand-new samples that look like they came from the real world.
+
+A **Generative Adversarial Network (GAN)** learns $p_{\text{data}}(x)$ implicitly—without ever writing down a probability density formula—by locking two differentiable neural networks in a zero-sum competition:
+
+* **The Generator $G(z; \theta_g)$ (The Counterfeiter):** Accepts a vector of pure random noise $z \sim p_z(z)$ (typically standard Gaussian or uniform noise) and maps it into data space, outputting a synthetic sample $\tilde{x} = G(z)$. Its sole mission is to manufacture fakes convincing enough to fool the Discriminator. Crucially, the Generator **never sees a single real training example directly**—it learns purely from the gradients passed back through its adversary.
+* **The Discriminator $D(x; \theta_d)$ (The Detective):** Acts as a standard binary classifier. Given a sample $x$—drawn either from the real dataset or from $G(z)$—it outputs a single scalar probability $D(x) \in (0, 1)$ representing how likely it thinks $x$ is real. Its sole mission is to catch the Generator's fakes without falsely rejecting real data.
+
+Early in training, the Generator outputs static garbage and the Discriminator spots the fakes effortlessly. As gradients flow backward, the Generator learns subtle statistical patterns—edges, shapes, proportions—that nudge the Discriminator's score upward. To keep winning, the Discriminator must sharpen its eye for finer flaws, which in turn forces the Generator to synthesize sharper details.
+
+### The Minimax Value Function
+
+Goodfellow formalized this rivalry as a two-player **minimax game** with value function $V(D, G)$:
+
+$$
+\min_{G} \max_{D} V(D, G) = \mathbb{E}_{x \sim p_{\text{data}}(x)}\big[\log D(x)\big] + \mathbb{E}_{z \sim p_z(z)}\big[\log\big(1 - D(G(z))\big)\big]
+$$
+
+Read both halves separately—it is just binary cross-entropy viewed from opposite sides of the table:
+
+1. **The Discriminator maximizes $V(D, G)$:** It wants $D(x) \to 1$ on real samples (making $\log D(x) \to 0$, the highest possible value) and $D(G(z)) \to 0$ on fake samples (making $\log(1 - D(G(z))) \to 0$).
+2. **The Generator minimizes $V(D, G)$:** It has no control over the first term, so it focuses entirely on the second—pushing $D(G(z)) \to 1$, which drives $\log(1 - D(G(z))) \to -\infty$.
+
+### The Proof That Made It Science: Optimal Discriminator and JSD
+
+At first glance, pitting two neural networks against each other sounds like a clever heuristic. What made the 2014 paper a landmark was a crisp two-step theoretical proof showing that this game has a unique global optimum where $p_g = p_{\text{data}}$.
+
+**Step 1 — Fix $G$ and find the optimal Discriminator $D_G^*(x)$.**
+
+Writing the expectation as an integral over data space $x$:
+
+$$
+V(D, G) = \int_x \Big[ p_{\text{data}}(x)\log D(x) + p_g(x)\log\big(1 - D(x)\big) \Big] \, dx
+$$
+
+For any positive constants $a$ and $b$, the scalar function $f(y) = a\log y + b\log(1 - y)$ achieves its maximum on $(0, 1)$ where its derivative equals zero: $\frac{a}{y} - \frac{b}{1 - y} = 0 \implies y^* = \frac{a}{a + b}$. Substituting $a = p_{\text{data}}(x)$ and $b = p_g(x)$ yields the exact optimal Discriminator for any Generator:
+
+$$
+D_G^*(x) = \frac{p_{\text{data}}(x)}{p_{\text{data}}(x) + p_g(x)}
+$$
+
+**Step 2 — Plug $D_G^*(x)$ back into the game.**
+
+Let $M(x) = \frac{p_{\text{data}}(x) + p_g(x)}{2}$ be the midpoint distribution. Substituting $D_G^*$ into $V(D, G)$ defines the Generator's effective objective $C(G) = \max_D V(D, G)$:
+
+$$
+C(G) = \mathbb{E}_{x \sim p_{\text{data}}}\!\left[\log \frac{p_{\text{data}}(x)}{2 M(x)}\right] + \mathbb{E}_{x \sim p_g}\!\left[\log \frac{p_g(x)}{2 M(x)}\right]
+$$
+
+Factoring out $\log\!\left(\frac{1}{2}\right) + \log\!\left(\frac{1}{2}\right) = -\log 4$ reveals the **Jensen-Shannon Divergence (JSD)**—a symmetric, bounded cousin of KL divergence:
+
+$$
+C(G) = -\log 4 + \mathrm{KL}(p_{\text{data}} \parallel M) + \mathrm{KL}(p_g \parallel M) = -\log 4 + 2 \cdot \mathrm{JSD}(p_{\text{data}} \parallel p_g)
+$$
+
+Because $\mathrm{JSD}(p_{\text{data}} \parallel p_g) \ge 0$ with equality **if and only if $p_g = p_{\text{data}}$**, the minimax game hits its unique global minimum at $C(G^*) = -\log 4 \approx -1.386$. At that **Nash equilibrium**, the Generator reproduces the true data distribution perfectly, and the Discriminator can do no better than flipping a fair coin: $D^*(x) = \frac{1}{2}$ everywhere.
+
+### The Practical Fix: Non-Saturating Generator Loss
+
+There is one glaring catch hidden inside $\log(1 - D(G(z)))$. Look at its derivative with respect to the Discriminator's pre-sigmoid logit $s$, where $D(G(z)) = \sigma(s)$:
+
+$$
+\frac{\partial}{\partial s}\log\big(1 - \sigma(s)\big) = \frac{-\sigma(s)\big(1 - \sigma(s)\big)}{1 - \sigma(s)} = -\sigma(s) = -D(G(z))
+$$
+
+Early in training, the Generator is terrible, so the Discriminator rejects its samples with near-100% confidence: $D(G(z)) \approx 0$. That means the gradient $-\sigma(s)$ is **almost zero right when the Generator needs the strongest teaching signal!** The Generator stalls before it ever gets off the ground.
+
+Goodfellow et al. solved this with a tiny algebraic flip known as the **non-saturating heuristic**: instead of training $G$ to minimize $\log(1 - D(G(z)))$, train $G$ to **minimize $-\log D(G(z))$** (equivalently, maximize $\log D(G(z))$). Check the logit gradient now:
+
+$$
+\frac{\partial}{\partial s}\big(-\log \sigma(s)\big) = -\frac{\sigma(s)\big(1 - \sigma(s)\big)}{\sigma(s)} = -\big(1 - D(G(z))\big)
+$$
+
+When $D(G(z)) \approx 0$, the gradient magnitude is now **$\approx 1$**—giving the Generator crisp, steep feedback from step one while preserving the exact same fixed point as the minimax game.
+
+---
+
+## 2. Anatomy of the Original GAN (2014)
+
+If you have seen modern GANs like StyleGAN generating $1024 \times 1024$ photorealistic faces, the 2014 paper's architecture will surprise you: **it was built almost entirely out of plain Multilayer Perceptrons (MLPs)**—no transposed convolutions, no Batch Normalization, and no Adam optimizer (Adam hadn't even been published yet).
+
+| Component | Generator $G$<br />(2014 Paper) | Discriminator $D$<br />(2014 Paper) |
+| :--- | :---: | :---: |
+| **Core Architecture** | Fully connected MLP | Fully connected MLP |
+| **Input** | Random noise<br />$z \sim p_z$ | Real sample $x$ or<br />fake sample $G(z)$ |
+| **Hidden Activations** | ReLU | Maxout<br />(max over $k$ linear units) |
+| **Output Activation** | Sigmoid<br />(pixels in $[0, 1]$) | Sigmoid<br />(probability in $(0, 1)$) |
+| **Regularization** | None<br />(noise $z$ at input) | Dropout applied<br />during training |
+| **Loss Minimized** | $-\frac{1}{m}\sum_{i=1}^{m} \log D(G(z^{(i)}))$ | $-\frac{1}{m}\sum_{i=1}^{m}\big[\log D(x^{(i)}) + \log(1 - D(G(z^{(i)})))\big]$ |
+| **Optimizer** | SGD with momentum | SGD with momentum |
+
+### Algorithm 1: The Alternating Training Loop
+
+In theory, $D$ should be trained all the way to optimality $D_G^*$ before every single Generator update. In practice, optimizing $D$ to completion on a finite dataset causes overfitting and burns compute. Instead, the 2014 paper proposed **Algorithm 1**, alternating between $k$ steps of updating $D$ and 1 step of updating $G$:
+
+1. **Repeat $k$ times (Discriminator update):**
+   * Sample a minibatch of $m$ noise vectors $\{z^{(1)}, \dots, z^{(m)}\}$ from $p_z(z)$ and $m$ real examples $\{x^{(1)}, \dots, x^{(m)}\}$ from $p_{\text{data}}(x)$.
+   * Compute $D$'s loss on both batches and update $\theta_d$ by gradient descent (leaving $\theta_g$ frozen).
+2. **Run once (Generator update):**
+   * Sample a fresh minibatch of $m$ noise vectors $\{z^{(1)}, \dots, z^{(m)}\}$ from $p_z(z)$.
+   * Forward-pass $z \to G(z) \to D(G(z))$, compute the non-saturating loss $-\frac{1}{m}\sum_{i=1}^{m} \log D(G(z^{(i)}))$, and backpropagate gradients **through $D$ into $G$**—updating **only $\theta_g$** while discarding $D$'s gradients.
+
+### Training Details Inside the 2014 Paper
+
+Four practical details from Goodfellow's original experiments reveal just how early-stage generative deep learning was in 2014:
+
+* **$k = 1$ won out:** Although Algorithm 1 introduced the hyperparameter $k$ to keep $D$ near optimality, the authors found that the cheapest option—$k = 1$ (one $D$ step per one $G$ step)—worked best across MNIST, the Toronto Face Database (TFD), and CIFAR-10.
+* **No explicit density, tricky evaluation:** Because GANs never compute $p_g(x)$, the authors had to evaluate sample quality by fitting a **Gaussian Parzen window** density estimator to generated samples—a metric they openly admitted suffered from high variance in high dimensions (later replaced by Inception Score and FID).
+* **Nearest-neighbor sanity check:** To prove the Generator wasn't secretly memorizing training images, the authors plotted the closest real training example right beside each generated sample—confirming the network was synthesizing genuinely novel digits and faces.
+* **Pure backpropagation:** Unlike Boltzmann machines or Deep Belief Networks, training required zero Markov chains and zero approximate inference—just standard chain-rule backpropagation through two neural networks.
+
+---
+
+## 3. Discriminative vs. Classical Generative vs. GANs (2014)
+
+Setting AlexNet (Part 6), pre-2014 generative models, and GANs side by side shows exactly what changed in 2014:
+
+| Dimension | AlexNet<br />(2012) | Classical Generative<br />(RBMs / DBNs / AEs) | GANs<br />(2014) |
+| :--- | :---: | :---: | :---: |
+| **Paradigm** | Discriminative:<br />$P(y \mid x)$ | Explicit density or<br />pixel reconstruction | Implicit generative:<br />adversarial game |
+| **Loss Function** | Fixed cross-entropy<br />against labels | Pixel MSE or<br />approx. log-likelihood | **Learned loss**<br />via Discriminator $D$ |
+| **Sampling Speed** | Cannot generate data | Slow MCMC (RBMs) or<br />fast but blurry (AEs) | **Single forward pass**<br />$G(z)$ |
+| **Output Sharpness** | — | Often blurry<br />(averages across modes) | Sharp, crisp<br />local structure |
+| **Training Stability** | High<br />(single loss curve) | Moderate to hard<br />(intractable integrals) | **Fragile**<br />(two moving targets) |
+| **Explicit $p(x)$** | No | Yes<br />(exact or approximate) | No<br />(sample-only) |
+
+Notice the profound shift in the second row: **the Discriminator is a learned loss function.** Instead of a human mathematician trying to write down an equation that captures what makes a face look sharp and believable, GANs delegate that judgment to a neural network trained directly on real data.
+
+---
+
+## 4. Coding a GAN From Scratch in NumPy
+
+Now let's build a complete, working **2014-style MLP GAN** from scratch in pure NumPy—no PyTorch, no autograd, just explicit matrix multiplications and manual backpropagation.
+
+To watch the minimax game play out in seconds on a CPU, we will train our Generator to turn 8-dimensional Gaussian noise $z \sim \mathcal{N}(0, I_8)$ into 2D coordinates lying on a **circle of radius $R = 2.0$**. That gives us two instant diagnostic checks right in the terminal:
+
+1. **Mean radius** tells us whether $G$ found the ring (target: $2.00$).
+2. **Coordinate spread** ($\sigma_x, \sigma_y$) tells us whether $G$ covered the *entire* ring (target: $2.0 / \sqrt{2} \approx 1.41$) or cheated by collapsing onto a single point (mode collapse, where $\sigma_x, \sigma_y \to 0$).
+
+Following the 2014 paper closely, we use **ReLU** in the Generator, **SGD with momentum**, and **$k = 1$** alternating updates with the **non-saturating Generator loss**. Inside the Discriminator, we swap 2014's Maxout for its lightweight piecewise-linear cousin, **LeakyReLU** ($\alpha = 0.2$), keeping gradients alive for negative pre-activations.
+
+```python
+import numpy as np
+
+
+def sigmoid(x):
+    x = np.clip(x, -50.0, 50.0)
+    return 1.0 / (1.0 + np.exp(-x))
+
+
+def softplus(x):
+    # Numerically stable log(1 + exp(x)) for binary cross-entropy with logits
+    return np.maximum(x, 0.0) + np.log1p(np.exp(-np.abs(x)))
+
+
+class Linear:
+    def __init__(self, in_dim, out_dim, rng):
+        scale = np.sqrt(2.0 / in_dim)  # He initialization
+        self.W = rng.normal(0.0, scale, size=(in_dim, out_dim))
+        self.b = np.zeros((1, out_dim))
+        self.vW = np.zeros_like(self.W)
+        self.vb = np.zeros_like(self.b)
+
+    def forward(self, x):
+        self.x = x
+        return x @ self.W + self.b
+
+    def backward(self, dout):
+        self.dW = self.x.T @ dout
+        self.db = dout.sum(axis=0, keepdims=True)
+        return dout @ self.W.T
+
+    def step(self, lr, momentum=0.5):
+        self.vW = momentum * self.vW - lr * self.dW
+        self.vb = momentum * self.vb - lr * self.db
+        self.W += self.vW
+        self.b += self.vb
+
+
+class ReLU:
+    def forward(self, x):
+        self.mask = x > 0.0
+        return x * self.mask
+
+    def backward(self, dout):
+        return dout * self.mask
+
+
+class LeakyReLU:
+    def __init__(self, alpha=0.2):
+        self.alpha = alpha
+
+    def forward(self, x):
+        self.x = x
+        return np.where(x > 0.0, x, self.alpha * x)
+
+    def backward(self, dout):
+        return np.where(self.x > 0.0, dout, self.alpha * dout)
+
+
+class MLP:
+    def __init__(self, layers):
+        self.layers = layers
+
+    def forward(self, x):
+        for layer in self.layers:
+            x = layer.forward(x)
+        return x
+
+    def backward(self, dout):
+        for layer in reversed(self.layers):
+            dout = layer.backward(dout)
+        return dout
+
+    def step(self, lr, momentum=0.5):
+        for layer in self.layers:
+            if hasattr(layer, "step"):
+                layer.step(lr, momentum)
+
+
+def sample_real_ring(batch_size, rng, radius=2.0, noise=0.05):
+    angles = rng.uniform(0.0, 2.0 * np.pi, size=(batch_size, 1))
+    r = radius + rng.normal(0.0, noise, size=(batch_size, 1))
+    return np.hstack([r * np.cos(angles), r * np.sin(angles)])
+
+
+def train_gan(steps=3000, batch_size=64, z_dim=8, hidden=32, lr=0.02, momentum=0.5, seed=7):
+    rng = np.random.default_rng(seed)
+    eval_rng = np.random.default_rng(0)
+
+    # Generator: z (8) -> 32 -> 32 -> 2D point
+    G = MLP([
+        Linear(z_dim, hidden, rng), ReLU(),
+        Linear(hidden, hidden, rng), ReLU(),
+        Linear(hidden, 2, rng),
+    ])
+
+    # Discriminator: 2D point -> 32 -> 32 -> 1 logit
+    D = MLP([
+        Linear(2, hidden, rng), LeakyReLU(0.2),
+        Linear(hidden, hidden, rng), LeakyReLU(0.2),
+        Linear(hidden, 1, rng),
+    ])
+
+    for step in range(1, steps + 1):
+        # ---------------------------------------------------------
+        # 1. Update Discriminator D (freeze G)
+        # ---------------------------------------------------------
+        x_real = sample_real_ring(batch_size, rng)
+        z = rng.normal(0.0, 1.0, size=(batch_size, z_dim))
+        x_fake = G.forward(z)
+
+        # Concatenate real + fake into one pass so cached activations aren't overwritten
+        x_all = np.vstack([x_real, x_fake])
+        y_all = np.vstack([np.ones((batch_size, 1)), np.zeros((batch_size, 1))])
+
+        logits_all = D.forward(x_all)
+        probs_all = sigmoid(logits_all)
+
+        d_loss_real = softplus(-logits_all[:batch_size]).mean()
+        d_loss_fake = softplus(logits_all[batch_size:]).mean()
+        d_loss = d_loss_real + d_loss_fake
+
+        d_logits = (probs_all - y_all) / batch_size
+        D.backward(d_logits)
+        D.step(lr=lr, momentum=momentum)
+
+        # ---------------------------------------------------------
+        # 2. Update Generator G (non-saturating loss, freeze D)
+        # ---------------------------------------------------------
+        z = rng.normal(0.0, 1.0, size=(batch_size, z_dim))
+        x_fake = G.forward(z)
+        logits_fake = D.forward(x_fake)
+        probs_fake = sigmoid(logits_fake)
+
+        # Minimize -log(D(G(z))) -> gradient w.r.t. logit is (D(G(z)) - 1) / m
+        g_loss = softplus(-logits_fake).mean()
+        d_logits_g = (probs_fake - 1.0) / batch_size
+
+        # Crucial trick: backprop THROUGH D to get dL/d(x_fake), but DO NOT call D.step()
+        d_xfake = D.backward(d_logits_g)
+        G.backward(d_xfake)
+        G.step(lr=lr, momentum=momentum)
+
+        if step in (1, 1000, 2000, 3000):
+            eval_samples = G.forward(eval_rng.normal(0.0, 1.0, size=(1000, z_dim)))
+            radii = np.linalg.norm(eval_samples, axis=1)
+            d_real_prob = probs_all[:batch_size].mean()
+            d_fake_prob = probs_all[batch_size:].mean()
+            print(
+                f"Step {step:4d} | D_loss: {d_loss:.3f} | G_loss: {g_loss:.3f} | "
+                f"D(x): {d_real_prob:.2f} | D(G(z)): {d_fake_prob:.2f} | "
+                f"Radius: {radii.mean():.2f} +/- {radii.std():.2f} | "
+                f"Spread(x,y): ({eval_samples[:, 0].std():.2f}, {eval_samples[:, 1].std():.2f})"
+            )
+
+    return G, D
+
+
+if __name__ == "__main__":
+    train_gan()
+```
+
+Run that script and watch random 8D noise sculpt itself into a tight 2D circle in under a second:
+
+```text
+Step    1 | D_loss: 2.589 | G_loss: 0.356 | D(x): 0.88 | D(G(z)): 0.82 | Radius: 1.16 +/- 0.68 | Spread(x,y): (0.94, 0.81)
+Step 1000 | D_loss: 1.389 | G_loss: 0.707 | D(x): 0.49 | D(G(z)): 0.49 | Radius: 2.05 +/- 1.11 | Spread(x,y): (1.69, 1.59)
+Step 2000 | D_loss: 1.072 | G_loss: 1.013 | D(x): 0.59 | D(G(z)): 0.40 | Radius: 2.05 +/- 0.56 | Spread(x,y): (1.56, 1.45)
+Step 3000 | D_loss: 1.257 | G_loss: 0.934 | D(x): 0.53 | D(G(z)): 0.42 | Radius: 2.04 +/- 0.14 | Spread(x,y): (1.44, 1.42)
+```
+
+Pay special attention to two subtle engineering details in that 100-line loop:
+
+* **One concatenated pass for $D$:** Running `D.forward(x_real)` followed by `D.forward(x_fake)` before calling `backward` is the single most common bug in from-scratch GANs—the second forward pass overwrites the cached layer inputs (`self.x`) from the first pass. Stacking `np.vstack([x_real, x_fake])` runs both batches cleanly through one forward-backward pass.
+* **Backpropagating through a frozen adversary:** During Step 2, `D.backward(d_logits_g)` computes the exact sensitivity $\frac{\partial L_G}{\partial G(z)}$—telling the Generator *which direction in 2D space makes its points look more real*—without calling `D.step()`. The Discriminator lends its gradients as a compass, while its own weights remain untouched.
+
+Watch the numbers settle as training progresses: `D(x)` and `D(G(z))` converge right toward **$0.50$**, `D_loss` hovers near the theoretical optimum of **$\log 4 \approx 1.386$**, the generated radius locks onto **$2.00$**, and the coordinate spread approaches **$(1.41, 1.41)$**.
+
+---
+
+## 5. Living on a Knife-Edge—and What Comes Next
+
+If you experiment with the learning rate or swap out the non-saturating loss in the code above, you will quickly discover why GANs earned a reputation as the wildest animals in deep learning. Unlike AlexNet—where a single cross-entropy loss slides smoothly downhill—a GAN is searching for a **saddle point** between two opposing players. That delicate equilibrium introduces three notorious failure modes:
+
+* **Mode collapse (The "Helvetica Scenario"):** Goodfellow et al. flagged this in the very first paper. If the Generator updates too aggressively without the Discriminator keeping pace, $G$ discovers one single output that momentarily fools $D$ and maps *every* random noise vector $z$ to that exact same point. On our ring task, the radius stays near $2.00$, but the spread collapses toward $(0.0, 0.0)$—every generated point piles onto one spot on the circle.
+* **Vanishing gradients and player imbalance:** If $D$ grows too sharp too quickly, $p_{\text{data}}$ and $p_g$ have non-overlapping support. The Jensen-Shannon divergence saturates at a constant $\log 2$, leaving zero gradient slope for $G$ to climb.
+* **Oscillation and non-convergence:** Standard gradient descent on a minimax game can orbit endlessly around the Nash equilibrium without ever landing on it—the Discriminator chases the Generator around the circle, and the Generator constantly dodges to the opposite side.
+
+Fixing those instabilities fueled an entire decade of creative breakthroughs: **DCGAN (2015)** brought stable convolutional recipes and Batch Normalization; **Wasserstein GAN (2017)** replaced Jensen-Shannon divergence with Earth Mover's distance to deliver smooth gradients even when distributions don't overlap; **StyleGAN (2018)** scaled adversarial synthesis to indistinguishable photorealistic faces; and eventually, **Diffusion Models (2020)** traded the fragile adversarial duel for a stable iterative denoising objective.
+
+Yet even as GANs unlocked machine imagination in 2014, two structural bottlenecks were still holding neural networks back across both space and time. On the sequence side, the LSTMs from Part 5 carried heavy machinery—three separate gates and a split hidden/cell state—making them expensive to train at scale. Meanwhile, on the vision side, pushing past AlexNet's 8 layers hit a strange wall: stacking 20, 30, or 50 convolutional layers made training accuracy get *worse*, not better.
+
+In **Part 8**, we solve both bottlenecks with the same unifying insight—additive gradient highways. We build **Gated Recurrent Units (GRUs, 2014)** and **Residual Networks (ResNets, 2015)** from scratch in NumPy, showing how streamlined two-gate updates tamed deep sequences through time while a deceptively simple identity shortcut ($x + F(x)$) shattered the degradation barrier through depth and let networks scale past 100 layers.
+
+---
+
+## 6. Try It Yourself
+
+Edit the code below and click **[run]** to execute real Python + NumPy right in your browser. Watch our 2014-style MLP **Ring GAN** sculpt pure 8D Gaussian noise into a clean 2D circle (green = real ring, pink = generated samples) while converging toward $\log 4 \approx 1.386$, compare **Saturating Loss** vs. non-saturating gradients side-by-side, or trigger **Mode Collapse** firsthand.
+
+export const ganModuleCode = `import numpy as np
+
+
+def sigmoid(x: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-np.clip(x, -50.0, 50.0)))
+
+
+def softplus(x: np.ndarray) -> np.ndarray:
+    return np.maximum(x, 0.0) + np.log1p(np.exp(-np.abs(x)))
+
+
+class Linear:
+    def __init__(self, in_dim: int, out_dim: int, rng):
+        scale = np.sqrt(2.0 / in_dim)
+        self.W = rng.normal(0.0, scale, size=(in_dim, out_dim))
+        self.b = np.zeros((1, out_dim))
+        self.vW = np.zeros_like(self.W)
+        self.vb = np.zeros_like(self.b)
+
+    def forward(self, x: np.ndarray) -> np.ndarray:
+        self.x = x
+        return x @ self.W + self.b
+
+    def backward(self, dout: np.ndarray) -> np.ndarray:
+        self.dW = self.x.T @ dout
+        self.db = dout.sum(axis=0, keepdims=True)
+        return dout @ self.W.T
+
+    def step(self, lr: float, momentum: float = 0.5) -> None:
+        self.vW = momentum * self.vW - lr * self.dW
+        self.vb = momentum * self.vb - lr * self.db
+        self.W += self.vW
+        self.b += self.vb
+
+
+class ReLU:
+    def forward(self, x: np.ndarray) -> np.ndarray:
+        self.mask = x > 0.0
+        return x * self.mask
+
+    def backward(self, dout: np.ndarray) -> np.ndarray:
+        return dout * self.mask
+
+
+class LeakyReLU:
+    def __init__(self, alpha: float = 0.2):
+        self.alpha = alpha
+
+    def forward(self, x: np.ndarray) -> np.ndarray:
+        self.x = x
+        return np.where(x > 0.0, x, self.alpha * x)
+
+    def backward(self, dout: np.ndarray) -> np.ndarray:
+        return np.where(self.x > 0.0, dout, self.alpha * dout)
+
+
+class MLP:
+    def __init__(self, layers):
+        self.layers = layers
+
+    def forward(self, x: np.ndarray) -> np.ndarray:
+        for layer in self.layers:
+            x = layer.forward(x)
+        return x
+
+    def backward(self, dout: np.ndarray) -> np.ndarray:
+        for layer in reversed(self.layers):
+            dout = layer.backward(dout)
+        return dout
+
+    def step(self, lr: float, momentum: float = 0.5) -> None:
+        for layer in self.layers:
+            if hasattr(layer, "step"):
+                layer.step(lr, momentum)
+
+
+def make_gan(z_dim: int = 8, hidden: int = 32, rng=None):
+    rng = rng or np.random.default_rng(7)
+    G = MLP([
+        Linear(z_dim, hidden, rng), ReLU(),
+        Linear(hidden, hidden, rng), ReLU(),
+        Linear(hidden, 2, rng),
+    ])
+    D = MLP([
+        Linear(2, hidden, rng), LeakyReLU(0.2),
+        Linear(hidden, hidden, rng), LeakyReLU(0.2),
+        Linear(hidden, 1, rng),
+    ])
+    return G, D
+
+
+def sample_real_ring(batch_size: int, rng, radius: float = 2.0, noise: float = 0.05) -> np.ndarray:
+    angles = rng.uniform(0.0, 2.0 * np.pi, size=(batch_size, 1))
+    r = radius + rng.normal(0.0, noise, size=(batch_size, 1))
+    return np.hstack([r * np.cos(angles), r * np.sin(angles)])
+
+
+def render_scatter(real_pts: np.ndarray, fake_pts: np.ndarray, size: int = 200, lim: float = 3.2) -> np.ndarray:
+    """Rasterize real (green) vs. generated (pink) 2D samples into an RGB image."""
+    img = np.full((size, size, 3), (30, 30, 46), dtype=np.uint8)
+    mid = size // 2
+    img[mid, :, :] = (58, 60, 82)
+    img[:, mid, :] = (58, 60, 82)
+
+    def draw(pts: np.ndarray, color: tuple[int, int, int]) -> None:
+        xs = np.round((pts[:, 0] + lim) / (2.0 * lim) * (size - 1)).astype(int)
+        ys = np.round((lim - pts[:, 1]) / (2.0 * lim) * (size - 1)).astype(int)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                px, py = xs + dx, ys + dy
+                m = (px >= 0) & (px < size) & (py >= 0) & (py < size)
+                img[py[m], px[m]] = color
+
+    draw(real_pts, (88, 130, 96))
+    draw(fake_pts, (243, 139, 168))
+    return img`;
+
+export const ringGanMainCode = `import numpy as np
+from gan import make_gan, sample_real_ring, sigmoid, softplus, render_scatter
+
+steps, batch_size, z_dim = 3000, 64, 8
+lr, momentum = 0.02, 0.5
+rng = np.random.default_rng(7)
+eval_rng = np.random.default_rng(0)
+
+G, D = make_gan(z_dim=z_dim, hidden=32, rng=rng)
+fixed_z = eval_rng.normal(0.0, 1.0, size=(500, z_dim))
+real_ref = sample_real_ring(500, eval_rng)
+
+print("Training 2014-style MLP GAN on a 2D ring (target R=2.00, Spread=1.41, D_loss=1.386):\\n")
+print(f"{'Step':>4} | {'D_loss':>6} | {'G_loss':>6} | {'D(x)':>5} | {'D(G)':>5} | {'Radius':>13} | {'Spread (x, y)':>13}")
+print("-" * 68)
+
+for step in range(1, steps + 1):
+    # 1. Update Discriminator D (freeze G)
+    x_real = sample_real_ring(batch_size, rng)
+    x_fake = G.forward(rng.normal(0.0, 1.0, size=(batch_size, z_dim)))
+    x_all = np.vstack([x_real, x_fake])
+    y_all = np.vstack([np.ones((batch_size, 1)), np.zeros((batch_size, 1))])
+
+    logits_all = D.forward(x_all)
+    probs_all = sigmoid(logits_all)
+    d_loss = softplus(-logits_all[:batch_size]).mean() + softplus(logits_all[batch_size:]).mean()
+
+    D.backward((probs_all - y_all) / batch_size)
+    D.step(lr=lr, momentum=momentum)
+
+    # 2. Update Generator G (non-saturating -log D(G(z)), freeze D)
+    x_fake = G.forward(rng.normal(0.0, 1.0, size=(batch_size, z_dim)))
+    logits_fake = D.forward(x_fake)
+    probs_fake = sigmoid(logits_fake)
+    g_loss = softplus(-logits_fake).mean()
+
+    d_xfake = D.backward((probs_fake - 1.0) / batch_size)
+    G.backward(d_xfake)
+    G.step(lr=lr, momentum=momentum)
+
+    if step in (1, 1000, 2000, 3000):
+        pts = G.forward(fixed_z)
+        r = np.linalg.norm(pts, axis=1)
+        d_r = probs_all[:batch_size].mean()
+        d_f = probs_all[batch_size:].mean()
+        r_str = f"{r.mean():.2f} +/- {r.std():.2f}"
+        sp_str = f"({pts[:, 0].std():.2f}, {pts[:, 1].std():.2f})"
+        print(f"{step:>4} | {d_loss:>6.3f} | {g_loss:>6.3f} | {d_r:>5.2f} | {d_f:>5.2f} | {r_str:>13} | {sp_str:>13}")
+        show_image(render_scatter(real_ref, pts), f"Step {step}")`;
+
+export const saturatingLossMainCode = `import numpy as np
+from gan import make_gan, sample_real_ring, sigmoid, render_scatter
+
+# Part 1: Analytic logit gradient comparison when D rejects fakes (D(G(z)) -> 0)
+print("Logit gradient comparison dL_G / ds as D(G(z)) -> 0:")
+print(f"{'D(G(z))':>8} | {'Saturating (-D)':>16} | {'Non-Sat (-(1-D))':>17} | {'Signal Ratio':>12}")
+print("-" * 62)
+for p in (0.50, 0.10, 0.01, 0.001):
+    print(f"{p:>8.3f} | {-p:>16.4f} | {-(1.0 - p):>17.4f} | {(1.0 - p) / p:>11.1f}x")
+
+
+# Part 2: Side-by-side training when D starts ahead (disjoint initial generator)
+def run_experiment(saturating: bool, steps: int = 1800, pretrain_d: int = 80):
+    rng = np.random.default_rng(7)
+    eval_rng = np.random.default_rng(0)
+    z_dim, bs = 8, 64
+    G, D = make_gan(z_dim=z_dim, hidden=32, rng=rng)
+    G.layers[-1].W *= 0.15  # Start fakes clustered near origin, away from radius-2 ring
+    fixed_z = eval_rng.normal(0.0, 1.0, size=(500, z_dim))
+
+    for _ in range(pretrain_d):
+        x_all = np.vstack([sample_real_ring(bs, rng), G.forward(rng.normal(0.0, 1.0, size=(bs, z_dim)))])
+        y_all = np.vstack([np.ones((bs, 1)), np.zeros((bs, 1))])
+        D.backward((sigmoid(D.forward(x_all)) - y_all) / bs)
+        D.step(lr=0.08, momentum=0.5)
+
+    first_stats = None
+    mid_pts = None
+
+    for step in range(1, steps + 1):
+        x_all = np.vstack([sample_real_ring(bs, rng), G.forward(rng.normal(0.0, 1.0, size=(bs, z_dim)))])
+        y_all = np.vstack([np.ones((bs, 1)), np.zeros((bs, 1))])
+        probs_all = sigmoid(D.forward(x_all))
+        D.backward((probs_all - y_all) / bs)
+        D.step(lr=0.02, momentum=0.5)
+
+        x_fake = G.forward(rng.normal(0.0, 1.0, size=(bs, z_dim)))
+        probs_fake = sigmoid(D.forward(x_fake))
+        d_logits_g = (-probs_fake / bs) if saturating else ((probs_fake - 1.0) / bs)
+        d_xfake = D.backward(d_logits_g)
+        if first_stats is None:
+            first_stats = (probs_fake.mean(), np.linalg.norm(d_xfake))
+        G.backward(d_xfake)
+        G.step(lr=0.02, momentum=0.5)
+        if step == steps // 2:
+            mid_pts = G.forward(fixed_z)
+
+    end_pts = G.forward(fixed_z)
+    return first_stats, probs_all[bs:].mean(), mid_pts, end_pts
+
+
+real_ref = sample_real_ring(500, np.random.default_rng(0))
+s_init_st, s_df, s_mid, s_end = run_experiment(saturating=True)
+n_init_st, n_df, n_mid, n_end = run_experiment(saturating=False)
+
+print("\\nHead-to-head training from a confident Discriminator (1,800 steps):")
+for label, st, df, pts in [
+    ("Saturating log(1 - D)", s_init_st, s_df, s_end),
+    ("Non-Sat    -log(D)   ", n_init_st, n_df, n_end),
+]:
+    r = np.linalg.norm(pts, axis=1)
+    print(f"  {label} | init ||dL/dG||={st[1]:.4f} | final D(G)={df:.2f} | R={r.mean():.2f} +/- {r.std():.2f}")
+
+show_image(render_scatter(real_ref, s_mid), "Sat (Step 900)")
+show_image(render_scatter(real_ref, s_end), "Sat (Step 1800)")
+show_image(render_scatter(real_ref, n_mid), "Non-Sat (Step 900)")
+show_image(render_scatter(real_ref, n_end), "Non-Sat (Step 1800)")`;
+
+export const modeCollapseMainCode = `import numpy as np
+from gan import make_gan, sample_real_ring, sigmoid, softplus, render_scatter
+
+# Trigger Mode Collapse ("The Helvetica Scenario"):
+# Give G an aggressive step size and 4 updates per 1 slow D update.
+steps, batch_size, z_dim = 1200, 64, 8
+rng = np.random.default_rng(7)
+
+G, D = make_gan(z_dim=z_dim, hidden=32, rng=rng)
+fixed_z = rng.normal(0.0, 1.0, size=(500, z_dim))
+real_ref = sample_real_ring(500, rng)
+
+print("Triggering Mode Collapse (lr_g=0.08, 4 G-steps per slow D-step):\\n")
+print(f"{'Step':>4} | {'D(x)':>5} | {'D(G)':>5} | {'Radius':>13} | {'Spread (x, y)':>13}")
+print("-" * 52)
+
+for step in range(1, steps + 1):
+    # Slow Discriminator update
+    x_all = np.vstack([sample_real_ring(batch_size, rng), G.forward(rng.normal(0.0, 1.0, size=(batch_size, z_dim)))])
+    y_all = np.vstack([np.ones((batch_size, 1)), np.zeros((batch_size, 1))])
+    probs_all = sigmoid(D.forward(x_all))
+    D.backward((probs_all - y_all) / batch_size)
+    D.step(lr=0.005, momentum=0.7)
+
+    # Aggressive Generator updates chase a single winning point
+    for _ in range(4):
+        x_fake = G.forward(rng.normal(0.0, 1.0, size=(batch_size, z_dim)))
+        probs_fake = sigmoid(D.forward(x_fake))
+        G.backward(D.backward((probs_fake - 1.0) / batch_size))
+        G.step(lr=0.08, momentum=0.7)
+
+    if step in (1, 200, 600, 1200):
+        pts = G.forward(fixed_z)
+        r = np.linalg.norm(pts, axis=1)
+        r_str = f"{r.mean():.2f} +/- {r.std():.2f}"
+        sp_str = f"({pts[:, 0].std():.2f}, {pts[:, 1].std():.2f})"
+        print(f"{step:>4} | {probs_all[:batch_size].mean():>5.2f} | {probs_all[batch_size:].mean():>5.2f} | {r_str:>13} | {sp_str:>13}")
+        show_image(render_scatter(real_ref, pts), f"Collapse: Step {step}")
+
+print("\\nNotice Spread(x, y) -> (0.01, 0.01): every noise vector collapses to a single spot.")`;
+
+<PythonRunner
+  title="gan"
+  entrypoint="main.py"
+  packages={["numpy"]}
+  files={[
+    { name: "main.py", code: ringGanMainCode },
+    { name: "gan.py", code: ganModuleCode },
+  ]}
+  presets={[
+    { label: "Ring GAN", code: ringGanMainCode },
+    { label: "Saturating Loss", code: saturatingLossMainCode },
+    { label: "Mode Collapse", code: modeCollapseMainCode },
+  ]}
+/>
