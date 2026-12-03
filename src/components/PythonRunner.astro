@@ -112,7 +112,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
     <script type="application/json" data-py-presets set:html={safeJson(normalizedPresets)} />
   )}
 
-  <div class="terminal-titlebar justify-between flex-wrap gap-2">
+  <div class="terminal-titlebar justify-between gap-2">
     <div class="flex items-center gap-2 min-w-0">
       <div class="terminal-buttons shrink-0">
         <span class="terminal-button terminal-button-red"></span>
@@ -120,31 +120,12 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
         <span class="terminal-button terminal-button-green"></span>
       </div>
       <span class="text-xs sm:text-sm text-muted-foreground font-mono truncate">{title}</span>
-      <span class="hidden md:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded bg-background/60 text-muted-foreground border border-border/80">
+      <span class="hidden sm:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded bg-background/60 text-muted-foreground border border-border/80 shrink-0">
         pyodide
       </span>
     </div>
 
-    <div class="flex items-center flex-wrap gap-1.5 font-mono text-xs">
-      {normalizedPresets.length > 0 && (
-        <div class="flex items-center flex-wrap gap-1 mr-1" role="group" aria-label="Code presets">
-          {normalizedPresets.map((preset, idx) => (
-            <button
-              type="button"
-              data-py-preset={idx}
-              class:list={[
-                'px-2 py-1 rounded border transition-colors cursor-pointer whitespace-nowrap',
-                idx === 0
-                  ? 'border-primary/50 bg-primary/15 text-primary'
-                  : 'border-border bg-background/40 text-muted-foreground hover:text-primary hover:border-primary/40',
-              ]}
-            >
-              [{preset.label}]
-            </button>
-          ))}
-        </div>
-      )}
-
+    <div class="flex items-center gap-1.5 font-mono text-xs shrink-0">
       <button
         type="button"
         data-py-reset
@@ -173,6 +154,30 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003
       </button>
     </div>
   </div>
+
+  {normalizedPresets.length > 0 && (
+    <div
+      class="flex items-center flex-wrap gap-1.5 px-4 py-2 bg-secondary/65 border-b border-border font-mono text-xs"
+      role="group"
+      aria-label="Code presets"
+    >
+      <span class="text-[11px] text-muted-foreground/80 mr-0.5 select-none">presets:</span>
+      {normalizedPresets.map((preset, idx) => (
+        <button
+          type="button"
+          data-py-preset={idx}
+          class:list={[
+            'px-2 py-1 rounded border transition-colors cursor-pointer whitespace-nowrap',
+            idx === 0
+              ? 'border-primary/50 bg-primary/15 text-primary'
+              : 'border-border bg-background/40 text-muted-foreground hover:text-primary hover:border-primary/40',
+          ]}
+        >
+          [{preset.label}]
+        </button>
+      ))}
+    </div>
+  )}
 
   <div
     data-py-tabs
