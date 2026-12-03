@@ -97,12 +97,24 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .terminal-window {
-  background-color: color-mix(in srgb, var(--color-card) 45%, transparent);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
+  background-color: color-mix(in srgb, var(--color-card) 85%, transparent);
   border: 1px solid var(--color-border);
   border-radius: 0.5rem;
   overflow: hidden;
+}
+
+@media (min-width: 768px) and (hover: hover) {
+  .terminal-window {
+    background-color: color-mix(in srgb, var(--color-card) 45%, transparent);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+  }
+}
+
+@media (max-width: 767px), (hover: none) and (pointer: coarse) {
+  body::after {
+    display: none;
+  }
 }
 
 .terminal-titlebar {
