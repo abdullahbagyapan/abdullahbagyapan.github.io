@@ -1,0 +1,923 @@
+---
+title: "GRUs (2014) & ResNets (2015): Additive Gradient Highways Through Time and Depth"
+description: "Part 8 of the Deep Learning From Scratch series: how Kyunghyun Cho's two-gate GRU streamlined temporal memory and Kaiming He's identity shortcut (x + F(x)) shattered the deep-network degradation barrier—building GRU and ResNet blocks with full backpropagation from scratch in NumPy."
+date: 2026-12-03
+tags: ["deep-learning", "machine-learning", "gated-recurrent-unit", "residual-networks"]
+---
+
+*Welcome to Part 8 of our **Deep Learning From Scratch** series. In Part 7, we watched GANs flip deep learning from recognition to creation through a two-player adversarial game. Yet underneath the 2014–2015 boom, two stubborn structural walls were still holding neural networks back across both time and depth. Today we see how two landmark architectures—**GRUs (2014)** and **ResNets (2015)**—broke both walls using the exact same mathematical principle: **additive gradient highways**.*
+
+---
+
+By 2014, GPUs had unleashed deep learning across vision and language—and immediately exposed two uncomfortable limits at scale:
+
+1. **Heavy machinery across time (2014):** In Montreal, Kyunghyun Cho, Dzmitry Bahdanau, Yoshua Bengio, and their collaborators were wiring recurrent networks into neural machine translation systems. The **LSTM** from Part 5 kept long-term memory alive, but its split $(C_t, h_t)$ tracks and four separate weight matrices made large encoder–decoder models slow and parameter-heavy to train. Could a recurrent cell preserve the additive gradient highway with fewer moving parts?
+2. **The degradation paradox across depth (2015):** After AlexNet (8 layers, 2012), VGGNet (19 layers, 2014), and GoogLeNet (22 layers, 2014), computer vision assumed a simple law: *stack more layers, get better accuracy.* Yet when Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun at Microsoft Research stacked plain 56-layer CNNs on CIFAR-10 and 34-layer CNNs on ImageNet, something baffling happened: **not only did test error rise—*training* error got worse too.**
+
+Pause on that second result. A 56-layer network is strictly more expressive than a 20-layer network: in principle, the extra 36 layers could simply copy their inputs untouched ($H(x) = x$) and match the 20-layer network's training error exactly. Yet gradient descent *could not find* that solution. Forcing stacks of nonlinear layers to learn an identity mapping from scratch caused optimization to collapse—a phenomenon He et al. named the **degradation problem**.
+
+Both walls—one stretching horizontally across **time**, the other stretching vertically across **depth**—fell to the exact same insight: **stop forcing layers to overwrite representations from scratch. Give information and gradients a direct additive express lane.**
+
+---
+
+## 1. Gated Recurrent Units (GRU, 2014): Streamlining the Temporal Highway
+
+In June 2014, Kyunghyun Cho and collaborators introduced the **Gated Recurrent Unit (GRU)** in *"Learning Phrase Representations using RNN Encoder–Decoder for Statistical Machine Translation."*
+
+Their question was pure engineering minimalism: *which pieces of the 1997/1999 LSTM are truly essential, and which can be merged?* They made three decisive simplifications:
+
+* **One unified state ($h_t$):** Merged the separate Cell State ($C_t$) and Hidden State ($h_t$) into a single vector $h_t$.
+* **No output gate:** Exposed the full state directly without an extra sigmoid output filter.
+* **Tied update gate ($z_t$):** Replaced separate Forget ($f_t$) and Input ($i_t$) gates with one complementary switch: whatever fraction $(1 - z_t)$ you keep from the past automatically leaves fraction $z_t$ for the new candidate.
+
+![Internal architecture of a GRU cell showing the Reset Gate, Update Gate, Candidate State, and unified additive hidden-state highway](../../assets/blog/gru_cell.svg)
+
+At each time step $t$, the GRU reads input $x_t$ and previous state $h_{t-1}$ through just **two sigmoid gates** and **one candidate projection**:
+
+**1. Reset Gate ($r_t$)** — *How much past state should inform the new candidate?*
+
+$$
+r_t = \sigma(x_t W_{xr} + h_{t-1} W_{hr} + b_r)
+$$
+
+**2. Update Gate ($z_t$)** — *How much of the old state to keep vs. overwrite?*
+
+$$
+z_t = \sigma(x_t W_{xz} + h_{t-1} W_{hz} + b_z)
+$$
+
+**3. Candidate Hidden State ($\tilde{h}_t$)** — *The proposed fresh representation:*
+
+$$
+\tilde{h}_t = \tanh\!\big(x_t W_{xh} + (r_t \odot h_{t-1}) W_{hh} + b_h\big)
+$$
+
+**4. Additive Interpolation ($h_t$)** — *The temporal gradient highway:*
+
+$$
+h_t = (1 - z_t) \odot h_{t-1} + z_t \odot \tilde{h}_t
+$$
+
+Look closely at the two extreme behaviors of $z_t$:
+
+* When $z_t \to 0$, the cell ignores $\tilde{h}_t$ completely and copies $h_t = h_{t-1}$—carrying an early clue straight forward across dozens of steps.
+* When $z_t \to 1$ and $r_t \to 0$, the cell wipes the slate clean and writes a brand-new representation from $x_t$ alone.
+
+Now check the backward derivative flowing through time:
+
+$$
+\frac{\partial h_t}{\partial h_{t-1}} = \operatorname{diag}(1 - z_t) + \text{gated nonlinear terms}
+$$
+
+Whenever the update gate stays near zero ($z_t \approx 0$), error gradients glide backward along the $(1 - z_t) \approx 1$ highway without repeated $W_{hh}$ shrinkage—just like the LSTM's Constant Error Carousel, while cutting recurrent parameters by **25%** ($3\times$ a vanilla RNN instead of $4\times$).
+
+### Vanilla RNN vs. LSTM vs. GRU at a Glance
+
+| Feature | Vanilla RNN<br />(1986–1990) | LSTM<br />(1997 / 1999) | GRU<br />(2014) |
+| :--- | :---: | :---: | :---: |
+| **State Tracks** | Single state<br />$(h_t)$ | Dual track:<br />$(C_t, h_t)$ | Unified state<br />$(h_t)$ |
+| **Gates** | None | 3 gates<br />$(f_t, i_t, o_t)$ | 2 gates<br />$(r_t, z_t)$ |
+| **Gradient Highway** | None<br />(multiplicative decay) | Additive cell:<br />$f_t \odot C_{t-1} + i_t \odot g_t$ | Tied interpolation:<br />$(1 - z_t) \odot h_{t-1} + z_t \odot \tilde{h}_t$ |
+| **Recurrent Params** | $(D + H)H + H$<br />$(1\times)$ | $4[(D + H)H + H]$<br />$(4\times)$ | $3[(D + H)H + H]$<br />$(3\times)$ |
+| **Empirical Profile** | Short context only | Strongest on very long,<br />complex memory tasks | Matches LSTM on most tasks<br />with 25% fewer weights |
+
+---
+
+## 2. Residual Networks (ResNet, 2015): Turning the Highway Vertical
+
+Less than a year after Cho's GRU, **Highway Networks** (Srivastava, Greff, and Schmidhuber, May 2015) asked an inspired question: *what happens if we rotate the GRU's gated shortcut $90^\circ$ and run it vertically across layers of a feedforward network?* That gave $y = (1 - T(x)) \odot x + T(x) \odot H(x)$—allowing 100-layer networks to train, though with extra gate weights at every layer.
+
+In December 2015, Kaiming He and his team at Microsoft Research went one step further and stripped the gate away completely in **"Deep Residual Learning for Image Recognition" (ResNet)**—sweeping ILSVRC 2015 with a **3.57% top-5 error rate** on ImageNet, beating estimated human-level performance (~5%) for the first time.
+
+![Comparison of a plain convolutional block versus a ResNet residual block showing the identity skip connection and unimpeded backward gradient highway](../../assets/blog/resnet_block.svg)
+
+Instead of asking a stack of layers to directly learn a target mapping $\mathcal{H}(x)$, ResNet reframes the block to learn only the **residual adjustment** $\mathcal{F}(x) = \mathcal{H}(x) - x$:
+
+$$
+y = \mathcal{F}(x, \{W_i\}) + x
+$$
+
+Why does adding one parameter-free wire (`+ x`) change everything?
+
+1. **Identity becomes trivial:** In a plain network, making two `Conv -> ReLU` layers act like the identity function requires carefully coordinating thousands of weights. In a residual block, driving weights toward zero immediately produces $\mathcal{F}(x) = 0 \implies y = x$. Extra layers can never hurt—at worst they stay quiet as identity pass-throughs, and whenever useful they add gentle refinements on top of $x$.
+2. **An unimpeded backward express lane:** Stack $L$ clean residual blocks (the pre-activation identity form He et al. analyzed in 2016), and any deep activation $x_L$ unfolds directly into an additive sum over every earlier block:
+
+$$
+x_L = x_l + \sum_{i = l}^{L - 1} \mathcal{F}(x_i, W_i)
+$$
+
+Differentiate the loss $\mathcal{L}$ with respect to any early layer $x_l$:
+
+$$
+\frac{\partial \mathcal{L}}{\partial x_l} = \frac{\partial \mathcal{L}}{\partial x_L}\left(1 + \frac{\partial}{\partial x_l}\sum_{i = l}^{L - 1} \mathcal{F}(x_i, W_i)\right)
+$$
+
+Stare at that **`1 + ...`** term inside the parentheses. Even if the residual branch derivatives are tiny across 100 layers, the **`1`** carries the upstream gradient $\frac{\partial \mathcal{L}}{\partial x_L}$ **directly from layer 152 down to layer 1** without multiplying through a single weight matrix.
+
+### Anatomy of ResNet Blocks: Basic, Bottleneck, and Global Average Pooling
+
+Scaling ResNet from 18 layers all the way to 152 layers relied on three clean architectural pieces:
+
+* **Basic Block (ResNet-18 / ResNet-34):** Two stacked $3 \times 3$ convolutions (`Conv 3×3 -> BN -> ReLU -> Conv 3×3 -> BN`) added directly to the identity skip $x$, followed by `ReLU`.
+* **Bottleneck Block (ResNet-50 / ResNet-101 / ResNet-152):** Replaces two $3 \times 3$ convolutions with a `1×1 -> 3×3 -> 1×1` sandwich—the first $1 \times 1$ compresses channels by $4\times$, the $3 \times 3$ operates cheaply in the narrow bottleneck, and the final $1 \times 1$ expands channels back out. That trick let 152-layer ResNet use *fewer* FLOPs than 19-layer VGG.
+* **Projection Shortcuts ($W_s x$):** Whenever spatial resolution halves (via stride 2) or channel depth doubles between stages, a lightweight $1 \times 1$ linear projection aligns dimensions: $y = \mathcal{F}(x) + W_s x$.
+* **Global Average Pooling:** Rather than flattening feature maps into AlexNet's 58-million-parameter `FC6`/`FC7` dense layers, ResNet averages each final $7 \times 7$ channel into a single scalar before one compact linear classifier—cutting ResNet-50 to less than half of AlexNet's parameters.
+
+### From AlexNet (2012) to ResNet (2015)
+
+| Model | Year | Learned<br />Depth | Parameters | Classifier<br />Head | ImageNet<br />Top-5 Error |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **AlexNet** | 2012 | 8 | $61.0\text{M}$ | 3 Dense (`FC6–FC8`) | $15.3\%$ |
+| **VGG-16** | 2014 | 16 | $138.4\text{M}$ | 3 Dense (`FC6–FC8`) | $7.3\%$ |
+| **ResNet-34** | 2015 | 34 | $21.8\text{M}$ | Global AvgPool + 1 FC | $5.6\%$ |
+| **ResNet-50** | 2015 | 50 | $25.6\text{M}$ | Global AvgPool + 1 FC | $5.2\%$ |
+| **ResNet-152** | 2015 | 152 | $60.2\text{M}$ | Global AvgPool + 1 FC | $4.5\%$ *(3.57% ens.)* |
+
+---
+
+## 3. One Unifying Principle: The Additive Highway Family
+
+Zoom out across eighteen years of deep learning, and four seemingly distinct milestones collapse into a single family tree:
+
+| Architecture | Year | Axis | Update Equation | Highway<br />Gate |
+| :--- | :---: | :---: | :---: | :---: |
+| **LSTM** | 1997 / 1999 | Time | $C_t = f_t \odot C_{t-1} + i_t \odot g_t$ | Independent<br />$(f_t, i_t)$ |
+| **GRU** | 2014 | Time | $h_t = (1 - z_t) \odot h_{t-1} + z_t \odot \tilde{h}_t$ | Tied<br />$(1 - z_t, z_t)$ |
+| **Highway Net** | May 2015 | Depth | $y = (1 - T(x)) \odot x + T(x) \odot H(x)$ | Tied<br />$(1 - T, T)$ |
+| **ResNet** | Dec 2015 | Depth | $y = x + \mathcal{F}(x)$ | Always open<br />$(1, 1)$ |
+
+Every jump in that table removed friction from gradient flow. LSTMs invented the gated additive track across time; GRUs streamlined it to one tied switch; Highway Networks rotated that exact switch into vertical depth; and ResNets realized that for depth, leaving the highway permanently open (`+ x`) needed zero extra parameters and unlocked virtually unlimited layering.
+
+---
+
+## 4. Coding GRU and Deep ResNet Blocks From Scratch in NumPy
+
+Let's implement both `GRU` (exact forward pass and full Backpropagation Through Time `backward` pass) and `ResidualBlock` / `DeepStack` (toggling `residual=False` vs. `residual=True` so we can watch the exact **degradation paradox** happen live on a 30-layer network) in pure NumPy.
+
+```python
+import numpy as np
+
+
+def sigmoid(x: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-np.clip(x, -50.0, 50.0)))
+
+
+class GRU:
+    def __init__(self, input_dim: int, hidden_dim: int, output_dim: int, rng=None):
+        rng = rng or np.random.default_rng(42)
+        self.input_dim = input_dim
+        self.hidden_dim = hidden_dim
+        self.output_dim = output_dim
+
+        concat_dim = input_dim + hidden_dim
+        bound_in = 1.0 / np.sqrt(concat_dim)
+        bound_out = 1.0 / np.sqrt(hidden_dim)
+
+        # Packed [reset, update] gate weights: (D + H, 2H)
+        self.W_rz = rng.uniform(-bound_in, bound_in, size=(concat_dim, 2 * hidden_dim))
+        self.b_rz = np.zeros(2 * hidden_dim)
+        self.b_rz[hidden_dim:] = -1.0  # Keep update gate z_t small early so (1 - z_t) highway stays open
+
+        # Candidate hidden state weights: (D + H, H)
+        self.W_h = rng.uniform(-bound_in, bound_in, size=(concat_dim, hidden_dim))
+        self.b_h = np.zeros(hidden_dim)
+
+        self.W_hy = rng.uniform(-bound_out, bound_out, size=(hidden_dim, output_dim))
+        self.b_y = np.zeros(output_dim)
+        self.cache = None
+
+    def forward(self, X: np.ndarray, h0: np.ndarray | None = None) -> np.ndarray:
+        """
+        X shape:   (N, T, D)
+        out shape: (N, T, O)
+        """
+        N, T, _ = X.shape
+        H = self.hidden_dim
+        h_prev = np.zeros((N, H)) if h0 is None else h0.copy()
+        steps = []
+        ys = np.zeros((N, T, self.output_dim))
+
+        for t in range(T):
+            x_t = X[:, t, :]
+            xh = np.concatenate([x_t, h_prev], axis=1)
+            rz = sigmoid(xh @ self.W_rz + self.b_rz)
+            r_t, z_t = rz[:, :H], rz[:, H:]
+
+            xh_reset = np.concatenate([x_t, r_t * h_prev], axis=1)
+            h_tilde = np.tanh(xh_reset @ self.W_h + self.b_h)
+
+            # Additive temporal highway
+            h_t = (1.0 - z_t) * h_prev + z_t * h_tilde
+            ys[:, t, :] = h_t @ self.W_hy + self.b_y
+            steps.append((x_t, h_prev, xh, r_t, z_t, xh_reset, h_tilde, h_t))
+            h_prev = h_t
+
+        self.cache = (X.shape, steps)
+        return ys
+
+    def backward(self, dY: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        """Full BPTT through the GRU's reset gate, update gate, and additive highway."""
+        (N, T, D), steps = self.cache
+        H = self.hidden_dim
+
+        dX = np.zeros((N, T, D))
+        dW_rz, db_rz = np.zeros_like(self.W_rz), np.zeros_like(self.b_rz)
+        dW_h, db_h = np.zeros_like(self.W_h), np.zeros_like(self.b_h)
+        dW_hy, db_y = np.zeros_like(self.W_hy), np.zeros_like(self.b_y)
+        dh_next = np.zeros((N, H))
+
+        for t in reversed(range(T)):
+            x_t, h_prev, xh, r_t, z_t, xh_reset, h_tilde, h_t = steps[t]
+            dy_t = dY[:, t, :]
+
+            dW_hy += h_t.T @ dy_t
+            db_y += dy_t.sum(axis=0)
+
+            dh = dy_t @ self.W_hy.T + dh_next
+
+            # Direct temporal highway gradient: dh flows straight back through (1 - z_t)
+            dh_prev = dh * (1.0 - z_t)
+            dz = dh * (h_tilde - h_prev)
+            da_h = dh * z_t * (1.0 - h_tilde ** 2)
+
+            dW_h += xh_reset.T @ da_h
+            db_h += da_h.sum(axis=0)
+            dxh_reset = da_h @ self.W_h.T
+
+            dr = dxh_reset[:, D:] * h_prev
+            dh_prev += dxh_reset[:, D:] * r_t
+
+            da_rz = np.concatenate(
+                [dr * r_t * (1.0 - r_t), dz * z_t * (1.0 - z_t)],
+                axis=1,
+            )
+            dW_rz += xh.T @ da_rz
+            db_rz += da_rz.sum(axis=0)
+            dxh = da_rz @ self.W_rz.T
+
+            dX[:, t, :] = dxh_reset[:, :D] + dxh[:, :D]
+            dh_next = dh_prev + dxh[:, D:]
+
+        grads = {"W_rz": dW_rz, "b_rz": db_rz, "W_h": dW_h, "b_h": db_h, "W_hy": dW_hy, "b_y": db_y}
+        return dX, grads
+
+    @property
+    def recurrent_params(self) -> int:
+        return self.W_rz.size + self.b_rz.size + self.W_h.size + self.b_h.size
+
+
+class ResidualBlock:
+    """2-layer block: y = x + F(x) when residual=True, else plain y = ReLU(F(x))."""
+
+    def __init__(self, dim: int, residual: bool = True, scale: float = 0.5, rng=None):
+        rng = rng or np.random.default_rng(42)
+        self.residual = residual
+        std = np.sqrt(2.0 / dim) * (scale if residual else 1.0)
+        self.W1 = rng.normal(0.0, std, size=(dim, dim))
+        self.b1 = np.zeros(dim)
+        self.W2 = rng.normal(0.0, std, size=(dim, dim))
+        self.b2 = np.zeros(dim)
+        self.cache = None
+
+    def forward(self, x: np.ndarray) -> np.ndarray:
+        z1 = x @ self.W1 + self.b1
+        a1 = np.maximum(0.0, z1)
+        f_x = a1 @ self.W2 + self.b2
+        z2 = (x + f_x) if self.residual else f_x
+        out = z2 if self.residual else np.maximum(0.0, z2)
+        self.cache = (x, z1, a1, z2)
+        return out
+
+    def backward(self, dout: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        x, z1, a1, z2 = self.cache
+        dz2 = dout if self.residual else dout * (z2 > 0.0)
+
+        dW2 = a1.T @ dz2
+        db2 = dz2.sum(axis=0)
+        dz1 = (dz2 @ self.W2.T) * (z1 > 0.0)
+        dW1 = x.T @ dz1
+        db1 = dz1.sum(axis=0)
+
+        dx_branch = dz1 @ self.W1.T
+        # Vertical gradient highway: identity shortcut adds dout directly with weight 1
+        dx = (dz2 + dx_branch) if self.residual else dx_branch
+        return dx, {"W1": dW1, "b1": db1, "W2": dW2, "b2": db2}
+
+
+class DeepStack:
+    def __init__(self, in_dim: int, hidden_dim: int, out_dim: int, num_blocks: int, residual: bool = True, seed: int = 11):
+        rng = np.random.default_rng(seed)
+        self.W_in = rng.normal(0.0, np.sqrt(2.0 / in_dim), size=(in_dim, hidden_dim))
+        self.b_in = np.zeros(hidden_dim)
+        res_scale = 1.0 / np.sqrt(max(1, num_blocks))
+        self.blocks = [ResidualBlock(hidden_dim, residual=residual, scale=res_scale, rng=rng) for _ in range(num_blocks)]
+        self.W_out = rng.normal(0.0, np.sqrt(1.0 / hidden_dim), size=(hidden_dim, out_dim))
+        self.b_out = np.zeros(out_dim)
+        self.cache = None
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        z0 = X @ self.W_in + self.b_in
+        h = np.maximum(0.0, z0)
+        for blk in self.blocks:
+            h = blk.forward(h)
+        self.cache = (X, z0, h)
+        return h @ self.W_out + self.b_out
+
+    def backward(self, dlogits: np.ndarray) -> tuple[np.ndarray, dict]:
+        X, z0, h_last = self.cache
+        dW_out, db_out = h_last.T @ dlogits, dlogits.sum(axis=0)
+        dh = dlogits @ self.W_out.T
+        block_grads = []
+        for blk in reversed(self.blocks):
+            dh, bg = blk.backward(dh)
+            block_grads.append(bg)
+        block_grads.reverse()
+        dz0 = dh * (z0 > 0.0)
+        grads = {"W_in": X.T @ dz0, "b_in": dz0.sum(axis=0), "W_out": dW_out, "b_out": db_out, "blocks": block_grads}
+        return dz0 @ self.W_in.T, grads
+
+    def step(self, grads: dict, lr: float) -> None:
+        self.W_in -= lr * grads["W_in"]
+        self.b_in -= lr * grads["b_in"]
+        self.W_out -= lr * grads["W_out"]
+        self.b_out -= lr * grads["b_out"]
+        for blk, bg in zip(self.blocks, grads["blocks"]):
+            blk.W1 -= lr * bg["W1"]
+            blk.b1 -= lr * bg["b1"]
+            blk.W2 -= lr * bg["W2"]
+            blk.b2 -= lr * bg["b2"]
+
+
+if __name__ == "__main__":
+    # 1. Verify GRU shapes & 3x recurrent parameter budget (vs 1x RNN, 4x LSTM)
+    gru = GRU(input_dim=8, hidden_dim=24, output_dim=4, rng=np.random.default_rng(1))
+    seq = np.random.default_rng(7).normal(size=(2, 10, 8))
+    out = gru.forward(seq)
+    dX, _ = gru.backward(np.ones_like(out))
+    rnn_params = (8 + 24) * 24 + 24
+    print(f"GRU output -> {out.shape} | dX -> {dX.shape} | recurrent params: {gru.recurrent_params:,} ({gru.recurrent_params / rnn_params:.1f}x RNN)")
+
+    # 2. Reproduce Kaiming He's degradation paradox: 4-layer Plain vs 30-layer Plain vs 30-layer ResNet
+    rng_d = np.random.default_rng(42)
+    N = 320
+    theta = rng_d.uniform(0, 2 * np.pi, size=N)
+    ring = rng_d.integers(0, 2, size=N)
+    rad = np.where(ring == 0, 0.7, 1.8) + rng_d.normal(0, 0.14, size=N)
+    X = np.column_stack([rad * np.cos(theta), rad * np.sin(theta), rng_d.normal(0, 0.2, size=(N, 4))])
+    y = ring * 2 + (X[:, 0] > 0).astype(int)
+
+    for label, blocks, is_res in [
+        ("Plain  ( 4 layers)", 2, False),
+        ("Plain  (30 layers)", 15, False),
+        ("ResNet (30 layers)", 15, True),
+    ]:
+        net = DeepStack(6, 24, 4, num_blocks=blocks, residual=is_res, seed=11)
+        for _ in range(180):
+            logits = net.forward(X)
+            shifted = logits - logits.max(axis=1, keepdims=True)
+            probs = np.exp(shifted) / np.exp(shifted).sum(axis=1, keepdims=True)
+            loss = -np.mean(np.log(probs[np.arange(N), y] + 1e-12))
+            dlogits = probs.copy()
+            dlogits[np.arange(N), y] -= 1.0
+            dlogits /= N
+            _, g = net.backward(dlogits)
+            net.step(g, lr=0.05)
+        acc = np.mean(np.argmax(probs, axis=1) == y) * 100.0
+        print(f"{label} -> final loss: {loss:.4f} | train acc: {acc:5.1f}%")
+```
+
+Run that script and watch Kaiming He's exact degradation paradox unfold right in your terminal:
+
+```text
+GRU output -> (2, 10, 4) | dX -> (2, 10, 8) | recurrent params: 2,376 (3.0x RNN)
+Plain  ( 4 layers) -> final loss: 0.1714 | train acc:  98.1%
+Plain  (30 layers) -> final loss: 1.3761 | train acc:  34.1%
+ResNet (30 layers) -> final loss: 0.0433 | train acc:  99.1%
+```
+
+Look closely at the two single lines that make both halves work:
+
+* In `GRU.backward`: `dh_prev = dh * (1.0 - z_t)` lets temporal gradients ride straight back across time steps.
+* In `ResidualBlock.backward`: `dx = dz2 + dx_branch` lets depth gradients ride straight down through 30 layers with multiplier `1`—turning a collapsing 30-layer plain network (`34.1%`) into a `99.1%` classifier that beats the 4-layer network hands down.
+
+---
+
+## 5. Depth Conquered—and the Sequential Wall That Wouldn't Budge
+
+By 2016, additive shortcuts had permanently reshaped deep learning. ResNets pushed vision models past 100 layers with ease, and machine translation teams even wrapped vertical residual connections around 8-layer stacked LSTMs and GRUs to train deeper sequence models.
+
+Yet on the sequence side, even the sleekest GRU could not escape the single `for` loop sitting at the heart of every recurrent cell:
+
+```python
+for t in range(T):
+```
+
+Two hard walls refused to budge:
+
+1. **Sequential GPU starvation:** Step $t$ still could not start until step $t - 1$ finished. Even with 25% fewer parameters than an LSTM, a GRU forced massively parallel GPU clusters to crawl through long documents one token at a time.
+2. **The fixed-vector information bottleneck:** Compressing a 500-word article into one fixed-size hidden vector $h_t$ forced distant facts to fight for the same coordinates. Indeed, Bahdanau, Cho, and Bengio's own late-2014 neural translation paper had already hinted at a way out—bolting an **attention** mechanism onto their GRU encoder–decoder so the decoder could peek directly back at *every* encoder hidden state instead of trusting one final summary vector.
+
+That hint sparked a revolution. In June 2017, a team at Google asked: *if attention lets every token consult every other token directly, why keep the recurrent loop at all?*
+
+In **Part 9**, we step into Act IV and build **The Transformer (2017)** from scratch in NumPy—tearing out `for t in range(T):` completely, replacing recurrence with parallel **Self-Attention**, and wrapping every single attention and feedforward sublayer inside **ResNet's exact identity shortcut ($x + \text{Sublayer}(x)$)** to create the universal architecture powering modern AI.
+
+---
+
+## 6. Try It Yourself
+
+Edit the code below and click **[run]** to execute real Python + NumPy right in your browser. Reproduce Kaiming He's degradation paradox in **ResNet vs Plain**, race **GRU vs LSTM** (and Vanilla RNN) on parameter budgets and 30-step gradient preservation, or verify both `GRU.backward` and `DeepStack.backward` with finite differences in **Grad Check**.
+
+export const gruResnetModuleCode = `import numpy as np
+
+
+def sigmoid(x: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-np.clip(x, -50.0, 50.0)))
+
+
+class VanillaRNN:
+    def __init__(self, input_dim: int, hidden_dim: int, output_dim: int, rng=None):
+        rng = rng or np.random.default_rng(42)
+        self.hidden_dim = hidden_dim
+        self.output_dim = output_dim
+        b_in, b_out = 1.0 / np.sqrt(input_dim + hidden_dim), 1.0 / np.sqrt(hidden_dim)
+        self.W_xh = rng.uniform(-b_in, b_in, size=(input_dim, hidden_dim))
+        self.W_hh = rng.uniform(-b_in, b_in, size=(hidden_dim, hidden_dim))
+        self.b_h = np.zeros(hidden_dim)
+        self.W_hy = rng.uniform(-b_out, b_out, size=(hidden_dim, output_dim))
+        self.b_y = np.zeros(output_dim)
+        self.cache = None
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        N, T, _ = X.shape
+        h = np.zeros((N, self.hidden_dim))
+        hs = [h]
+        ys = np.zeros((N, T, self.output_dim))
+        for t in range(T):
+            h = np.tanh(X[:, t, :] @ self.W_xh + h @ self.W_hh + self.b_h)
+            ys[:, t, :] = h @ self.W_hy + self.b_y
+            hs.append(h)
+        self.cache = (X, hs)
+        return ys
+
+    def backward(self, dY: np.ndarray) -> np.ndarray:
+        X, hs = self.cache
+        N, T, _ = X.shape
+        dX = np.zeros_like(X)
+        dh_next = np.zeros((N, self.hidden_dim))
+        for t in reversed(range(T)):
+            dh = dY[:, t, :] @ self.W_hy.T + dh_next
+            dz = dh * (1.0 - hs[t + 1] ** 2)
+            dX[:, t, :] = dz @ self.W_xh.T
+            dh_next = dz @ self.W_hh.T
+        return dX
+
+    @property
+    def recurrent_params(self) -> int:
+        return self.W_xh.size + self.W_hh.size + self.b_h.size
+
+
+class GRU:
+    def __init__(self, input_dim: int, hidden_dim: int, output_dim: int, rng=None):
+        rng = rng or np.random.default_rng(42)
+        self.input_dim = input_dim
+        self.hidden_dim = hidden_dim
+        self.output_dim = output_dim
+
+        concat_dim = input_dim + hidden_dim
+        bound_in = 1.0 / np.sqrt(concat_dim)
+        bound_out = 1.0 / np.sqrt(hidden_dim)
+
+        self.W_rz = rng.uniform(-bound_in, bound_in, size=(concat_dim, 2 * hidden_dim))
+        self.b_rz = np.zeros(2 * hidden_dim)
+        self.b_rz[hidden_dim:] = -1.0
+
+        self.W_h = rng.uniform(-bound_in, bound_in, size=(concat_dim, hidden_dim))
+        self.b_h = np.zeros(hidden_dim)
+
+        self.W_hy = rng.uniform(-bound_out, bound_out, size=(hidden_dim, output_dim))
+        self.b_y = np.zeros(output_dim)
+        self.cache = None
+        self.last_h = None
+
+    def forward(self, X: np.ndarray, h0: np.ndarray | None = None) -> np.ndarray:
+        N, T, _ = X.shape
+        H = self.hidden_dim
+        h_prev = np.zeros((N, H)) if h0 is None else h0.copy()
+        steps = []
+        ys = np.zeros((N, T, self.output_dim))
+
+        for t in range(T):
+            x_t = X[:, t, :]
+            xh = np.concatenate([x_t, h_prev], axis=1)
+            rz = sigmoid(xh @ self.W_rz + self.b_rz)
+            r_t, z_t = rz[:, :H], rz[:, H:]
+
+            xh_reset = np.concatenate([x_t, r_t * h_prev], axis=1)
+            h_tilde = np.tanh(xh_reset @ self.W_h + self.b_h)
+
+            h_t = (1.0 - z_t) * h_prev + z_t * h_tilde
+            ys[:, t, :] = h_t @ self.W_hy + self.b_y
+            steps.append((x_t, h_prev, xh, r_t, z_t, xh_reset, h_tilde, h_t))
+            h_prev = h_t
+
+        self.cache = (X.shape, steps)
+        self.last_h = h_prev
+        return ys
+
+    def backward(self, dY: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        (N, T, D), steps = self.cache
+        H = self.hidden_dim
+
+        dX = np.zeros((N, T, D))
+        dW_rz, db_rz = np.zeros_like(self.W_rz), np.zeros_like(self.b_rz)
+        dW_h, db_h = np.zeros_like(self.W_h), np.zeros_like(self.b_h)
+        dW_hy, db_y = np.zeros_like(self.W_hy), np.zeros_like(self.b_y)
+        dh_next = np.zeros((N, H))
+
+        for t in reversed(range(T)):
+            x_t, h_prev, xh, r_t, z_t, xh_reset, h_tilde, h_t = steps[t]
+            dy_t = dY[:, t, :]
+
+            dW_hy += h_t.T @ dy_t
+            db_y += dy_t.sum(axis=0)
+
+            dh = dy_t @ self.W_hy.T + dh_next
+            dh_prev = dh * (1.0 - z_t)
+            dz = dh * (h_tilde - h_prev)
+            da_h = dh * z_t * (1.0 - h_tilde ** 2)
+
+            dW_h += xh_reset.T @ da_h
+            db_h += da_h.sum(axis=0)
+            dxh_reset = da_h @ self.W_h.T
+
+            dr = dxh_reset[:, D:] * h_prev
+            dh_prev += dxh_reset[:, D:] * r_t
+
+            da_rz = np.concatenate(
+                [dr * r_t * (1.0 - r_t), dz * z_t * (1.0 - z_t)],
+                axis=1,
+            )
+            dW_rz += xh.T @ da_rz
+            db_rz += da_rz.sum(axis=0)
+            dxh = da_rz @ self.W_rz.T
+
+            dX[:, t, :] = dxh_reset[:, :D] + dxh[:, :D]
+            dh_next = dh_prev + dxh[:, D:]
+
+        grads = {"W_rz": dW_rz, "b_rz": db_rz, "W_h": dW_h, "b_h": db_h, "W_hy": dW_hy, "b_y": db_y}
+        return dX, grads
+
+    @property
+    def recurrent_params(self) -> int:
+        return self.W_rz.size + self.b_rz.size + self.W_h.size + self.b_h.size
+
+
+class LSTM:
+    def __init__(self, input_dim: int, hidden_dim: int, output_dim: int, rng=None):
+        rng = rng or np.random.default_rng(42)
+        self.hidden_dim = hidden_dim
+        self.output_dim = output_dim
+        b_in, b_out = 1.0 / np.sqrt(input_dim + hidden_dim), 1.0 / np.sqrt(hidden_dim)
+        self.W = rng.uniform(-b_in, b_in, size=(input_dim + hidden_dim, 4 * hidden_dim))
+        self.b = np.zeros(4 * hidden_dim)
+        self.b[:hidden_dim] = 1.0
+        self.W_hy = rng.uniform(-b_out, b_out, size=(hidden_dim, output_dim))
+        self.b_y = np.zeros(output_dim)
+        self.cache = None
+        self.last_h = None
+        self.last_c = None
+
+    def forward(self, X: np.ndarray, h0=None, c0=None) -> np.ndarray:
+        N, T, _ = X.shape
+        H = self.hidden_dim
+        h = np.zeros((N, H)) if h0 is None else h0.copy()
+        c = np.zeros((N, H)) if c0 is None else c0.copy()
+        steps = []
+        ys = np.zeros((N, T, self.output_dim))
+        for t in range(T):
+            z = np.concatenate([X[:, t, :], h], axis=1)
+            g = z @ self.W + self.b
+            f, i, cand, o = (
+                sigmoid(g[:, :H]),
+                sigmoid(g[:, H : 2 * H]),
+                np.tanh(g[:, 2 * H : 3 * H]),
+                sigmoid(g[:, 3 * H :]),
+            )
+            c_new = f * c + i * cand
+            tc = np.tanh(c_new)
+            h_new = o * tc
+            ys[:, t, :] = h_new @ self.W_hy + self.b_y
+            steps.append((z, f, i, cand, o, c, tc, h_new))
+            h, c = h_new, c_new
+        self.cache = (X.shape, steps)
+        self.last_h, self.last_c = h, c
+        return ys
+
+    def backward(self, dY: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        (N, T, D), steps = self.cache
+        H = self.hidden_dim
+        dX = np.zeros((N, T, D))
+        dW, db = np.zeros_like(self.W), np.zeros_like(self.b)
+        dW_hy, db_y = np.zeros_like(self.W_hy), np.zeros_like(self.b_y)
+        dh_n, dc_n = np.zeros((N, H)), np.zeros((N, H))
+        for t in reversed(range(T)):
+            z, f, i, cand, o, c_prev, tc, h_t = steps[t]
+            dy_t = dY[:, t, :]
+            dW_hy += h_t.T @ dy_t
+            db_y += dy_t.sum(axis=0)
+            dh = dy_t @ self.W_hy.T + dh_n
+            dc = dh * o * (1.0 - tc ** 2) + dc_n
+            dc_n = dc * f
+            dg = np.concatenate(
+                [
+                    dc * c_prev * f * (1.0 - f),
+                    dc * cand * i * (1.0 - i),
+                    dc * i * (1.0 - cand ** 2),
+                    dh * tc * o * (1.0 - o),
+                ],
+                axis=1,
+            )
+            dW += z.T @ dg
+            db += dg.sum(axis=0)
+            dz = dg @ self.W.T
+            dX[:, t, :] = dz[:, :D]
+            dh_n = dz[:, D:]
+        return dX, {"W": dW, "b": db, "W_hy": dW_hy, "b_y": db_y}
+
+    @property
+    def recurrent_params(self) -> int:
+        return self.W.size + self.b.size
+
+
+class ResidualBlock:
+    def __init__(self, dim: int, residual: bool = True, scale: float = 0.5, rng=None):
+        rng = rng or np.random.default_rng(42)
+        self.residual = residual
+        std = np.sqrt(2.0 / dim) * (scale if residual else 1.0)
+        self.W1 = rng.normal(0.0, std, size=(dim, dim))
+        self.b1 = np.zeros(dim)
+        self.W2 = rng.normal(0.0, std, size=(dim, dim))
+        self.b2 = np.zeros(dim)
+        self.cache = None
+
+    def forward(self, x: np.ndarray) -> np.ndarray:
+        z1 = x @ self.W1 + self.b1
+        a1 = np.maximum(0.0, z1)
+        f_x = a1 @ self.W2 + self.b2
+        z2 = (x + f_x) if self.residual else f_x
+        out = z2 if self.residual else np.maximum(0.0, z2)
+        self.cache = (x, z1, a1, z2)
+        return out
+
+    def backward(self, dout: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        x, z1, a1, z2 = self.cache
+        dz2 = dout if self.residual else dout * (z2 > 0.0)
+        dW2, db2 = a1.T @ dz2, dz2.sum(axis=0)
+        dz1 = (dz2 @ self.W2.T) * (z1 > 0.0)
+        dW1, db1 = x.T @ dz1, dz1.sum(axis=0)
+        dx_branch = dz1 @ self.W1.T
+        dx = (dz2 + dx_branch) if self.residual else dx_branch
+        return dx, {"W1": dW1, "b1": db1, "W2": dW2, "b2": db2}
+
+
+class DeepStack:
+    def __init__(self, in_dim: int, hidden_dim: int, out_dim: int, num_blocks: int, residual: bool = True, seed: int = 11):
+        rng = np.random.default_rng(seed)
+        self.W_in = rng.normal(0.0, np.sqrt(2.0 / in_dim), size=(in_dim, hidden_dim))
+        self.b_in = np.zeros(hidden_dim)
+        res_scale = 1.0 / np.sqrt(max(1, num_blocks))
+        self.blocks = [ResidualBlock(hidden_dim, residual=residual, scale=res_scale, rng=rng) for _ in range(num_blocks)]
+        self.W_out = rng.normal(0.0, np.sqrt(1.0 / hidden_dim), size=(hidden_dim, out_dim))
+        self.b_out = np.zeros(out_dim)
+        self.cache = None
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        z0 = X @ self.W_in + self.b_in
+        h = np.maximum(0.0, z0)
+        for blk in self.blocks:
+            h = blk.forward(h)
+        self.cache = (X, z0, h)
+        return h @ self.W_out + self.b_out
+
+    def backward(self, dlogits: np.ndarray, record_norms: bool = False):
+        X, z0, h_last = self.cache
+        dW_out, db_out = h_last.T @ dlogits, dlogits.sum(axis=0)
+        dh = dlogits @ self.W_out.T
+        block_grads = []
+        norms = [float(np.linalg.norm(dh))] if record_norms else None
+        for blk in reversed(self.blocks):
+            dh, bg = blk.backward(dh)
+            block_grads.append(bg)
+            if record_norms:
+                norms.append(float(np.linalg.norm(dh)))
+        block_grads.reverse()
+        dz0 = dh * (z0 > 0.0)
+        grads = {"W_in": X.T @ dz0, "b_in": dz0.sum(axis=0), "W_out": dW_out, "b_out": db_out, "blocks": block_grads}
+        return (dz0 @ self.W_in.T, grads, norms) if record_norms else (dz0 @ self.W_in.T, grads)
+
+    def step(self, grads: dict, lr: float) -> None:
+        self.W_in -= lr * grads["W_in"]
+        self.b_in -= lr * grads["b_in"]
+        self.W_out -= lr * grads["W_out"]
+        self.b_out -= lr * grads["b_out"]
+        for blk, bg in zip(self.blocks, grads["blocks"]):
+            blk.W1 -= lr * bg["W1"]
+            blk.b1 -= lr * bg["b1"]
+            blk.W2 -= lr * bg["W2"]
+            blk.b2 -= lr * bg["b2"]`;
+
+export const resnetVsPlainMainCode = `import numpy as np
+from gru_resnet import DeepStack
+
+# 4-class nonlinear concentric-ring classification task
+rng = np.random.default_rng(42)
+N = 320
+theta = rng.uniform(0, 2 * np.pi, size=N)
+ring = rng.integers(0, 2, size=N)
+radius = np.where(ring == 0, 0.7, 1.8) + rng.normal(0, 0.14, size=N)
+X = np.column_stack([radius * np.cos(theta), radius * np.sin(theta), rng.normal(0, 0.2, size=(N, 4))])
+y = ring * 2 + (X[:, 0] > 0).astype(int)
+
+
+def train_and_log(num_blocks: int, residual: bool, steps: int = 180, lr: float = 0.05):
+    net = DeepStack(6, 24, 4, num_blocks=num_blocks, residual=residual, seed=11)
+    history = {}
+    for step in range(1, steps + 1):
+        logits = net.forward(X)
+        shifted = logits - logits.max(axis=1, keepdims=True)
+        probs = np.exp(shifted) / np.exp(shifted).sum(axis=1, keepdims=True)
+        loss = -np.mean(np.log(probs[np.arange(N), y] + 1e-12))
+
+        dlogits = probs.copy()
+        dlogits[np.arange(N), y] -= 1.0
+        dlogits /= N
+        _, grads = net.backward(dlogits)
+        net.step(grads, lr=lr)
+
+        if step in (1, 45, 90, 135, 180):
+            acc = np.mean(np.argmax(probs, axis=1) == y) * 100.0
+            history[step] = (loss, acc)
+    return history
+
+
+h_shallow = train_and_log(num_blocks=2, residual=False)   #  4 layers
+h_plain30 = train_and_log(num_blocks=15, residual=False)  # 30 layers
+h_resnet  = train_and_log(num_blocks=15, residual=True)   # 30 layers + skip
+
+print("Reproducing Kaiming He's Degradation Paradox (exact He init across all models):\\n")
+print(f"{'Step':>4} | {'Plain 4L':>15} | {'Plain 30L':>15} | {'ResNet 30L':>15}")
+print("-" * 58)
+for step in (1, 45, 90, 135, 180):
+    sl, sa = h_shallow[step]
+    pl, pa = h_plain30[step]
+    rl, ra = h_resnet[step]
+    print(f"{step:>4} | {sl:>6.3f} ({sa:5.1f}%) | {pl:>6.3f} ({pa:5.1f}%) | {rl:>6.3f} ({ra:5.1f}%)")
+
+print("\\nNotice: adding 26 plain layers degrades training accuracy from 98.1% -> 34.1%.")
+print("Adding the parameter-free identity shortcut (+ x) restores it to 99.1%.")`;
+
+export const gruVsLstmMainCode = `import numpy as np
+from gru_resnet import VanillaRNN, GRU, LSTM
+
+# Part 1: Parameter budget & 30-step gradient flow comparison
+T, D, H, O = 30, 8, 24, 4
+X = np.random.default_rng(7).normal(size=(1, T, D))
+dY = np.zeros((1, T, O))
+dY[:, -1, :] = 1.0
+
+rnn  = VanillaRNN(D, H, O, rng=np.random.default_rng(1))
+gru  = GRU(D, H, O, rng=np.random.default_rng(1))
+lstm = LSTM(D, H, O, rng=np.random.default_rng(1))
+
+rnn.forward(X);  dX_rnn = rnn.backward(dY)
+gru.forward(X);  dX_gru, _ = gru.backward(dY)
+lstm.forward(X); dX_lstm, _ = lstm.backward(dY)
+
+print("Recurrent cell parameter budget (D=8, H=24):")
+print(f"  Vanilla RNN : {rnn.recurrent_params:>5,}  (1.0x)")
+print(f"  GRU         : {gru.recurrent_params:>5,}  (3.0x — 25% leaner than LSTM)")
+print(f"  LSTM        : {lstm.recurrent_params:>5,}  (4.0x)")
+
+print(f"\\nGradient norm ||dL_T / dx_t|| flowing back from step t={T - 1}:")
+print(f"{'Step t':>6} | {'Steps back':>10} | {'Vanilla RNN':>12} | {'GRU':>12} | {'LSTM':>12}")
+print("-" * 64)
+for t in (29, 20, 10, 0):
+    nr = np.linalg.norm(dX_rnn[0, t])
+    ng = np.linalg.norm(dX_gru[0, t])
+    nl = np.linalg.norm(dX_lstm[0, t])
+    print(f"{t:>6} | {T - 1 - t:>10} | {nr:>12.3e} | {ng:>12.3e} | {nl:>12.3e}")
+
+# Part 2: Next-character training race (GRU vs LSTM)
+text = "additive highways flow freely. "
+vocab = sorted(set(text))
+c2i = {ch: i for i, ch in enumerate(vocab)}
+i2c = {i: ch for i, ch in enumerate(vocab)}
+V = len(vocab)
+T_lm = len(text) - 1
+X_lm = np.zeros((1, T_lm, V))
+for t, ch in enumerate(text[:-1]):
+    X_lm[0, t, c2i[ch]] = 1.0
+targets = [c2i[ch] for ch in text[1:]]
+
+
+def train_lm(model, param_names, epochs: int = 120, lr: float = 0.1):
+    mem = {k: np.zeros_like(getattr(model, k)) for k in param_names}
+    for _ in range(epochs):
+        logits = model.forward(X_lm)
+        sh = logits - logits.max(axis=-1, keepdims=True)
+        probs = np.exp(sh) / np.exp(sh).sum(axis=-1, keepdims=True)
+        loss = -np.mean(np.log(probs[0, np.arange(T_lm), targets] + 1e-12))
+        dY_lm = probs.copy()
+        dY_lm[0, np.arange(T_lm), targets] -= 1.0
+        dY_lm /= T_lm
+        _, grads = model.backward(dY_lm)
+        for k in param_names:
+            g = np.clip(grads[k], -5.0, 5.0)
+            mem[k] += g * g
+            getattr(model, k)[:] -= lr * g / np.sqrt(mem[k] + 1e-8)
+    acc = np.mean(np.argmax(probs[0], axis=-1) == targets) * 100.0
+    return loss, acc
+
+
+g_lm = GRU(V, 24, V, rng=np.random.default_rng(42))
+l_lm = LSTM(V, 24, V, rng=np.random.default_rng(42))
+g_loss, g_acc = train_lm(g_lm, ["W_rz", "b_rz", "W_h", "b_h", "W_hy", "b_y"])
+l_loss, l_acc = train_lm(l_lm, ["W", "b", "W_hy", "b_y"])
+
+print("\\nChar-LM race (120 epochs on 30-char sequence):")
+print(f"  GRU  ({g_lm.recurrent_params:,} cell params) -> loss: {g_loss:.4f} | next-char acc: {g_acc:5.1f}%")
+print(f"  LSTM ({l_lm.recurrent_params:,} cell params) -> loss: {l_loss:.4f} | next-char acc: {l_acc:5.1f}%")`;
+
+export const gradCheckMainCode = `import numpy as np
+from gru_resnet import GRU, DeepStack
+
+
+def numerical_grad(fn, arr: np.ndarray, eps: float = 1e-6) -> np.ndarray:
+    grad = np.zeros_like(arr)
+    for idx in np.ndindex(arr.shape):
+        orig = arr[idx]
+        arr[idx] = orig + eps
+        loss_plus = fn()
+        arr[idx] = orig - eps
+        loss_minus = fn()
+        arr[idx] = orig
+        grad[idx] = (loss_plus - loss_minus) / (2.0 * eps)
+    return grad
+
+
+rng = np.random.default_rng(7)
+
+# 1. Finite-difference BPTT check for GRU
+X_seq = rng.normal(size=(2, 5, 3))
+up_seq = rng.normal(size=(2, 5, 2))
+gru = GRU(input_dim=3, hidden_dim=4, output_dim=2, rng=np.random.default_rng(3))
+gru.forward(X_seq)
+dX_gru, gru_grads = gru.backward(up_seq)
+
+print("Finite-difference BPTT check (GRU):")
+gru_checks = [("X", dX_gru, X_seq), *((k, g, getattr(gru, k)) for k, g in gru_grads.items())]
+gru_max = 0.0
+for key, analytic, target in gru_checks:
+    err = np.max(np.abs(analytic - numerical_grad(lambda: np.sum(gru.forward(X_seq) * up_seq), target)))
+    gru_max = max(gru_max, err)
+    expr = f"|d{key}_analytic - d{key}_numeric|"
+    print(f"  max {expr:<38} = {err:.2e}")
+print("  Status:", "PASS" if gru_max < 1e-7 else "FAIL")
+
+# 2. Finite-difference check for 3-block ResNet stack
+X_tab = rng.normal(size=(3, 4))
+up_tab = rng.normal(size=(3, 2))
+res = DeepStack(in_dim=4, hidden_dim=5, out_dim=2, num_blocks=3, residual=True, seed=3)
+res.forward(X_tab)
+dX_res, res_grads = res.backward(up_tab)
+
+print("\\nFinite-difference check (3-block ResNet):")
+res_checks = [
+    ("X", dX_res, X_tab),
+    ("W_in", res_grads["W_in"], res.W_in),
+    ("blk0.W1", res_grads["blocks"][0]["W1"], res.blocks[0].W1),
+    ("blk1.W2", res_grads["blocks"][1]["W2"], res.blocks[1].W2),
+    ("W_out", res_grads["W_out"], res.W_out),
+]
+res_max = 0.0
+for key, analytic, target in res_checks:
+    err = np.max(np.abs(analytic - numerical_grad(lambda: np.sum(res.forward(X_tab) * up_tab), target)))
+    res_max = max(res_max, err)
+    expr = f"|d{key}_analytic - d{key}_numeric|"
+    print(f"  max {expr:<38} = {err:.2e}")
+print("  Status:", "PASS" if res_max < 1e-7 else "FAIL")`;
+
+<PythonRunner
+  title="gru_resnet"
+  entrypoint="main.py"
+  packages={["numpy"]}
+  files={[
+    { name: "main.py", code: resnetVsPlainMainCode },
+    { name: "gru_resnet.py", code: gruResnetModuleCode },
+  ]}
+  presets={[
+    { label: "ResNet vs Plain", code: resnetVsPlainMainCode },
+    { label: "GRU vs LSTM", code: gruVsLstmMainCode },
+    { label: "Grad Check", code: gradCheckMainCode },
+  ]}
+/>

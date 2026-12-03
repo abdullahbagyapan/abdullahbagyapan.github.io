@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="390" viewBox="0 0 780 390">
+  <defs>
+    <style>
+      .title { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 11px; font-weight: 600; fill: #92400e; }
+      .gate-label { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #ffffff; }
+      .gate-sub { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10px; font-weight: 600; fill: #475569; }
+      .math { font-family: 'DejaVu Serif', Georgia, serif; font-size: 13px; font-style: italic; font-weight: 700; fill: #0f172a; }
+      .op { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 14px; font-weight: 700; fill: #0f172a; }
+      .op-sm { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #92400e; }
+      .legend { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.5px; fill: #475569; }
+    </style>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#4f46e5"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#0d9488"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas background -->
+  <rect x="0" y="0" width="780" height="390" fill="#ffffff"/>
+
+  <!-- Header -->
+  <text x="390" y="28" text-anchor="middle" class="title">Gated Recurrent Unit (GRU, 2014) — Cell Architecture</text>
+
+  <!-- Cell outer container -->
+  <rect x="110" y="44" width="560" height="264" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.8"/>
+
+  <!-- Top highway banner -->
+  <rect x="176" y="53" width="428" height="24" rx="12" fill="#fef3c7" stroke="#fcd34d" stroke-width="1"/>
+  <text x="390" y="69" text-anchor="middle" class="subtitle">
+    Unified Hidden State Highway:  h<tspan dy="2.5" font-size="8.5">t</tspan><tspan dy="-2.5" dx="3">= (1 − z</tspan><tspan dy="2.5" font-size="8.5">t</tspan><tspan dy="-2.5">) ⊙ h</tspan><tspan dy="2.5" font-size="8.5">t−1</tspan><tspan dy="-2.5" dx="3">+ z</tspan><tspan dy="2.5" font-size="8.5">t</tspan><tspan dy="-2.5" dx="2">⊙ h̃</tspan><tspan dy="2.5" font-size="8.5">t</tspan>
+  </text>
+
+  <!-- ================= TOP HIGHWAY (h_{t-1} -> h_t) ================= -->
+  <rect x="24" y="92" width="62" height="32" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+  <text x="55" y="113" text-anchor="middle" class="math" fill="#6d28d9">h<tspan dy="3" font-size="9.5">t−1</tspan></text>
+
+  <!-- h_{t-1} -> (×) -> (+) -> h_t -->
+  <line x1="86" y1="108" x2="366" y2="108" stroke="#d97706" stroke-width="2.6" marker-end="url(#arr-amber)"/>
+  <line x1="400" y1="108" x2="536" y2="108" stroke="#d97706" stroke-width="2.6" marker-end="url(#arr-amber)"/>
+  <line x1="570" y1="108" x2="688" y2="108" stroke="#d97706" stroke-width="2.6" marker-end="url(#arr-amber)"/>
+
+  <!-- Output h_t pill -->
+  <rect x="694" y="92" width="62" height="32" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+  <text x="725" y="113" text-anchor="middle" class="math" fill="#047857">h<tspan dy="3" font-size="9.5">t</tspan></text>
+
+  <!-- Branch down from h_{t-1} into cell bus -->
+  <circle cx="144" cy="108" r="4" fill="#7c3aed"/>
+  <path d="M 144 108 L 144 260 Q 144 268 152 268 L 288 268" fill="none" stroke="#7c3aed" stroke-width="2"/>
+
+  <!-- Dashed past-state branch straight right into Reset multiply -->
+  <circle cx="144" cy="156" r="3.5" fill="#7c3aed"/>
+  <path d="M 144 156 L 354 156 Q 364 156 364 166 L 364 179" fill="none" stroke="#7c3aed" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-purple)"/>
+  <text x="220" y="149" text-anchor="middle" class="gate-sub" fill="#6d28d9">past state h<tspan dy="2" font-size="8">t−1</tspan></text>
+
+  <!-- ================= INPUT x_t ================= -->
+  <rect x="120" y="318" width="56" height="30" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+  <text x="148" y="338" text-anchor="middle" class="math" fill="#1d4ed8">x<tspan dy="3" font-size="9.5">t</tspan></text>
+
+  <!-- x_t bus along bottom -->
+  <path d="M 148 318 L 148 282 Q 148 278 152 278 L 444 278 Q 454 278 454 268 L 454 252" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <line x1="196" y1="278" x2="196" y2="252" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <line x1="302" y1="278" x2="302" y2="252" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <circle cx="196" cy="278" r="3.5" fill="#2563eb"/>
+  <circle cx="302" cy="278" r="3.5" fill="#2563eb"/>
+
+  <!-- h_{t-1} taps into Reset Gate and Update Gate -->
+  <line x1="210" y1="268" x2="210" y2="252" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr-purple)"/>
+  <line x1="288" y1="268" x2="288" y2="252" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr-purple)"/>
+  <circle cx="210" cy="268" r="3.5" fill="#7c3aed"/>
+
+  <!-- ================= GATE 1: RESET GATE r_t ================= -->
+  <rect x="168" y="212" width="70" height="36" rx="8" fill="#4f46e5" stroke="#3730a3" stroke-width="1.4"/>
+  <text x="203" y="234" text-anchor="middle" class="gate-label">σ (r<tspan dy="2.5" font-size="9">t</tspan><tspan dy="-2.5">)</tspan></text>
+  <text x="203" y="297" text-anchor="middle" class="gate-sub">Reset Gate</text>
+
+  <!-- Reset gate output r_t -> multiply circle at (364, 196) -->
+  <path d="M 203 212 L 203 202 Q 203 196 209 196 L 347 196" fill="none" stroke="#4f46e5" stroke-width="2" marker-end="url(#arr-indigo)"/>
+  <text x="242" y="190" text-anchor="middle" class="gate-sub" fill="#4338ca">r<tspan dy="2" font-size="8">t</tspan></text>
+
+  <!-- Multiply node: r_t ⊙ h_{t-1} -->
+  <circle cx="364" cy="196" r="13" fill="#ffffff" stroke="#7c3aed" stroke-width="2"/>
+  <text x="364" y="201" text-anchor="middle" class="op" fill="#6d28d9">×</text>
+
+  <!-- r_t ⊙ h_{t-1} enters Candidate tanh -->
+  <path d="M 377 196 L 432 196 Q 440 196 440 204 L 440 208" fill="none" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr-purple)"/>
+  <text x="410" y="190" text-anchor="middle" class="gate-sub" fill="#6d28d9">r<tspan dy="2" font-size="8">t</tspan><tspan dy="-2"> ⊙ h</tspan><tspan dy="2" font-size="8">t−1</tspan></text>
+
+  <!-- ================= GATE 2: UPDATE GATE z_t ================= -->
+  <rect x="262" y="212" width="68" height="36" rx="8" fill="#4f46e5" stroke="#3730a3" stroke-width="1.4"/>
+  <text x="296" y="234" text-anchor="middle" class="gate-label">σ (z<tspan dy="2.5" font-size="9">t</tspan><tspan dy="-2.5">)</tspan></text>
+  <text x="296" y="297" text-anchor="middle" class="gate-sub">Update Gate</text>
+
+  <!-- Update gate vertical shaft up to (1 - z_t) AND horizontal branch to z_t * h_tilde -->
+  <path d="M 296 212 L 296 150 Q 296 142 304 142 L 352 142" fill="none" stroke="#4f46e5" stroke-width="2"/>
+
+  <!-- (1 - z_t) inverter pill -->
+  <rect x="352" y="131" width="64" height="22" rx="11" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+  <text x="384" y="146" text-anchor="middle" class="op-sm">1 − z<tspan dy="2" font-size="8.5">t</tspan></text>
+
+  <!-- (1 - z_t) arrow up into top-highway multiply -->
+  <line x1="384" y1="131" x2="384" y2="124" stroke="#d97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+
+  <!-- Top highway multiply node: (1 - z_t) ⊙ h_{t-1} -->
+  <circle cx="384" cy="108" r="14" fill="#fffbeb" stroke="#d97706" stroke-width="2.2"/>
+  <text x="384" y="113" text-anchor="middle" class="op" fill="#b45309">×</text>
+
+  <!-- z_t branch straight across to right-side multiply node (z_t ⊙ h_tilde_t) -->
+  <circle cx="322" cy="142" r="3.5" fill="#4f46e5"/>
+  <path d="M 322 142 L 322 166 Q 322 172 328 172 L 535 172" fill="none" stroke="#4f46e5" stroke-width="2" marker-end="url(#arr-indigo)"/>
+  <text x="492" y="166" text-anchor="middle" class="gate-sub" fill="#4338ca">z<tspan dy="2" font-size="8">t</tspan></text>
+
+  <!-- ================= CANDIDATE STATE h_tilde_t ================= -->
+  <rect x="418" y="212" width="76" height="36" rx="8" fill="#0d9488" stroke="#0f766e" stroke-width="1.4"/>
+  <text x="456" y="234" text-anchor="middle" class="gate-label">tanh (h̃<tspan dy="2.5" font-size="9">t</tspan><tspan dy="-2.5">)</tspan></text>
+  <text x="456" y="297" text-anchor="middle" class="gate-sub">Candidate State</text>
+
+  <!-- Candidate h_tilde_t goes up-right to multiply with z_t -->
+  <path d="M 494 230 L 544 230 Q 554 230 554 220 L 554 190" fill="none" stroke="#0d9488" stroke-width="2" marker-end="url(#arr-teal)"/>
+  <text x="530" y="224" text-anchor="middle" class="gate-sub" fill="#0f766e">h̃<tspan dy="2" font-size="8">t</tspan></text>
+
+  <!-- Multiply node: z_t ⊙ h_tilde_t -->
+  <circle cx="554" cy="172" r="14" fill="#ffffff" stroke="#0d9488" stroke-width="2.2"/>
+  <text x="554" y="177" text-anchor="middle" class="op" fill="#0f766e">×</text>
+
+  <!-- z_t ⊙ h_tilde_t up into addition node -->
+  <line x1="554" y1="158" x2="554" y2="126" stroke="#d97706" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+
+  <!-- Addition node on top highway -->
+  <circle cx="554" cy="108" r="14" fill="#fffbeb" stroke="#d97706" stroke-width="2.2"/>
+  <text x="554" y="114" text-anchor="middle" class="op" fill="#b45309">+</text>
+
+  <!-- Output tap downward/right -->
+  <circle cx="634" cy="108" r="4" fill="#059669"/>
+  <path d="M 634 108 L 634 170 Q 634 180 644 180 L 688 180" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+  <rect x="694" y="165" width="62" height="30" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+  <text x="725" y="184" text-anchor="middle" class="math" fill="#047857">y<tspan dy="3" font-size="9.5">t</tspan></text>
+
+  <!-- ================= LEGEND ================= -->
+  <line x1="205" y1="368" x2="231" y2="368" stroke="#d97706" stroke-width="2.6" marker-end="url(#arr-amber)"/>
+  <text x="239" y="372" class="legend">Additive state highway</text>
+
+  <rect x="378" y="360" width="18" height="14" rx="4" fill="#4f46e5"/>
+  <text x="402" y="372" class="legend">Sigmoid gates (0..1)</text>
+
+  <rect x="524" y="360" width="18" height="14" rx="4" fill="#0d9488"/>
+  <text x="548" y="372" class="legend">Candidate tanh (−1..1)</text>
+</svg>
