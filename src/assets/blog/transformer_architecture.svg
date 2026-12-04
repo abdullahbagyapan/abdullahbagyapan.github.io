@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="494" viewBox="0 0 780 494">
+  <defs>
+    <style>
+      .title { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .stack-title { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 12.5px; font-weight: 700; fill: #0f172a; }
+      .stack-sub { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10px; font-weight: 600; fill: #64748b; }
+      .box-txt { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #ffffff; }
+      .box-txt-sm { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #ffffff; }
+      .norm-txt { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #92400e; }
+      .pill-txt { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #1d4ed8; }
+      .pe-txt { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 9.8px; font-weight: 700; fill: #6d28d9; }
+      .green-txt { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #047857; }
+      .op { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 14px; font-weight: 700; fill: #6d28d9; }
+      .badge-amber { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10px; font-weight: 700; fill: #b45309; }
+      .kv-txt { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #1d4ed8; }
+      .legend-title { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #0f172a; }
+      .legend-txt { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10px; fill: #475569; }
+    </style>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas background -->
+  <rect x="0" y="0" width="780" height="494" fill="#ffffff"/>
+
+  <!-- Main Title -->
+  <text x="390" y="28" text-anchor="middle" class="title">The Transformer Encoder–Decoder Architecture (2017)</text>
+
+  <!-- ==================== TOP-LEFT KEY INSIGHT / LEGEND BOX ==================== -->
+  <rect x="26" y="44" width="332" height="72" rx="12" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.4"/>
+  <text x="42" y="63" class="legend-title">Architectural Pillars:</text>
+  <line x1="42" y1="79" x2="66" y2="79" stroke="#d97706" stroke-width="2.5" marker-end="url(#arr-amber)"/>
+  <text x="74" y="83" class="legend-txt">ResNet identity skip: LayerNorm(x + Sublayer(x))</text>
+  <rect x="42" y="93" width="14" height="12" rx="3" fill="#be123c"/>
+  <text x="62" y="103" class="legend-txt">Causal mask (no peeking)</text>
+  <rect x="208" y="93" width="14" height="12" rx="3" fill="#2563eb"/>
+  <text x="228" y="103" class="legend-txt">Cross-Attn (K, V)</text>
+
+  <!-- ==================== LEFT: ENCODER STACK (N x) ==================== -->
+  <rect x="26" y="144" width="320" height="248" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.7"/>
+  <text x="42" y="165" class="stack-title">Encoder</text>
+  <text x="330" y="165" text-anchor="end" class="stack-sub">N × layers (N = 6)</text>
+
+  <!-- Encoder Input -> Self-Attention -->
+  <line x1="200" y1="406" x2="200" y2="365" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+  <circle cx="200" cy="378" r="3.8" fill="#d97706"/>
+
+  <!-- Encoder Residual Skip 1 -->
+  <path d="M 200 378 L 92 378 Q 82 378 82 368 L 82 308 Q 82 298 92 298 L 114 298" fill="none" stroke="#d97706" stroke-width="2.4" marker-end="url(#arr-amber)"/>
+
+  <!-- Encoder Sublayer 1: Multi-Head Self-Attention -->
+  <rect x="120" y="328" width="160" height="32" rx="8" fill="#4f46e5" stroke="#3730a3" stroke-width="1.4"/>
+  <text x="200" y="348" text-anchor="middle" class="box-txt">Multi-Head Self-Attention</text>
+  <line x1="200" y1="328" x2="200" y2="313" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+
+  <!-- Encoder Add & Norm 1 -->
+  <rect x="120" y="286" width="160" height="24" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+  <text x="200" y="302" text-anchor="middle" class="norm-txt">Add &amp; Norm</text>
+
+  <!-- Encoder mid connector + Residual Skip 2 -->
+  <line x1="200" y1="286" x2="200" y2="258" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+  <circle cx="200" cy="272" r="3.8" fill="#d97706"/>
+  <path d="M 200 272 L 92 272 Q 82 272 82 262 L 82 204 Q 82 194 92 194 L 114 194" fill="none" stroke="#d97706" stroke-width="2.4" marker-end="url(#arr-amber)"/>
+
+  <!-- Vertical residual label inside Encoder -->
+  <text x="66" y="284" text-anchor="middle" class="badge-amber" transform="rotate(-90 66 284)">+ x  (residual)</text>
+
+  <!-- Encoder Sublayer 2: FFN -->
+  <rect x="120" y="222" width="160" height="30" rx="8" fill="#0d9488" stroke="#0f766e" stroke-width="1.4"/>
+  <text x="200" y="241" text-anchor="middle" class="box-txt">Feed-Forward (FFN)</text>
+  <line x1="200" y1="222" x2="200" y2="209" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+
+  <!-- Encoder Add & Norm 2 -->
+  <rect x="120" y="182" width="160" height="24" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+  <text x="200" y="198" text-anchor="middle" class="norm-txt">Add &amp; Norm</text>
+
+  <!-- Encoder Bottom: Positional Encoding + Input Embeddings -->
+  <circle cx="200" cy="418" r="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.8"/>
+  <text x="200" y="423" text-anchor="middle" class="op">+</text>
+
+  <rect x="26" y="405" width="138" height="26" rx="7" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.3"/>
+  <text x="95" y="422" text-anchor="middle" class="pe-txt">Positional Encoding</text>
+  <line x1="164" y1="418" x2="185" y2="418" stroke="#7c3aed" stroke-width="1.8" marker-end="url(#arr-purple)"/>
+
+  <line x1="200" y1="450" x2="200" y2="434" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+  <rect x="120" y="452" width="160" height="28" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="200" y="470" text-anchor="middle" class="pill-txt">Input Embeddings</text>
+
+  <!-- ==================== RIGHT: DECODER STACK (N x) ==================== -->
+  <rect x="418" y="130" width="336" height="262" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.7"/>
+  <text x="434" y="149" class="stack-title">Decoder</text>
+  <text x="738" y="149" text-anchor="end" class="stack-sub">N × layers (N = 6)</text>
+
+  <!-- Decoder Input -> Masked Self-Attention -->
+  <line x1="552" y1="406" x2="552" y2="375" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+  <circle cx="552" cy="382" r="3.8" fill="#d97706"/>
+
+  <!-- Decoder Residual Skip 1 -->
+  <path d="M 552 382 L 678 382 Q 688 382 688 372 L 688 332 Q 688 322 678 322 L 648 322" fill="none" stroke="#d97706" stroke-width="2.4" marker-end="url(#arr-amber)"/>
+
+  <!-- Decoder Sublayer 1: Masked Self-Attention -->
+  <rect x="462" y="346" width="180" height="25" rx="8" fill="#be123c" stroke="#9f1239" stroke-width="1.4"/>
+  <text x="552" y="362" text-anchor="middle" class="box-txt-sm">Masked Self-Attention</text>
+  <line x1="552" y1="346" x2="552" y2="336" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+
+  <!-- Decoder Add & Norm 1 -->
+  <rect x="462" y="311" width="180" height="22" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+  <text x="552" y="326" text-anchor="middle" class="norm-txt">Add &amp; Norm</text>
+
+  <!-- Decoder connector 1->2 (Q enters Cross-Attn) + Residual Skip 2 -->
+  <line x1="552" y1="311" x2="552" y2="294" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <circle cx="552" cy="303" r="3.6" fill="#d97706"/>
+  <path d="M 552 303 L 678 303 Q 688 303 688 293 L 688 254 Q 688 244 678 244 L 648 244" fill="none" stroke="#d97706" stroke-width="2.4" marker-end="url(#arr-amber)"/>
+  <text x="539" y="305" text-anchor="end" class="kv-txt">Q</text>
+
+  <!-- Decoder Sublayer 2: Multi-Head Cross-Attention -->
+  <rect x="462" y="265" width="180" height="26" rx="8" fill="#2563eb" stroke="#1d4ed8" stroke-width="1.4"/>
+  <text x="552" y="282" text-anchor="middle" class="box-txt-sm">Multi-Head Cross-Attention</text>
+  <line x1="552" y1="265" x2="552" y2="257" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+
+  <!-- Decoder Add & Norm 2 -->
+  <rect x="462" y="233" width="180" height="21" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+  <text x="552" y="247" text-anchor="middle" class="norm-txt">Add &amp; Norm</text>
+
+  <!-- Decoder connector 2->3 + Residual Skip 3 -->
+  <line x1="552" y1="233" x2="552" y2="217" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <circle cx="552" cy="225" r="3.6" fill="#d97706"/>
+  <path d="M 552 225 L 678 225 Q 688 225 688 215 L 688 179 Q 688 169 678 169 L 648 169" fill="none" stroke="#d97706" stroke-width="2.4" marker-end="url(#arr-amber)"/>
+
+  <!-- Vertical residual label inside Decoder -->
+  <text x="708" y="274" text-anchor="middle" class="badge-amber" transform="rotate(-90 708 274)">+ x  (residual)</text>
+
+  <!-- Decoder Sublayer 3: FFN -->
+  <rect x="462" y="188" width="180" height="25" rx="8" fill="#0d9488" stroke="#0f766e" stroke-width="1.4"/>
+  <text x="552" y="204" text-anchor="middle" class="box-txt-sm">Feed-Forward (FFN)</text>
+  <line x1="552" y1="188" x2="552" y2="181" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+
+  <!-- Decoder Add & Norm 3 -->
+  <rect x="462" y="158" width="180" height="21" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+  <text x="552" y="172" text-anchor="middle" class="norm-txt">Add &amp; Norm</text>
+
+  <!-- ==================== ENCODER -> DECODER CROSS-ATTENTION BRIDGE (K, V) ==================== -->
+  <!-- Placed after Decoder rect in z-order so the arrow visibly enters Cross-Attention -->
+  <path d="M 200 182 L 200 132 Q 200 126 206 126 L 372 126 Q 382 126 382 136 L 382 268 Q 382 278 392 278 L 456 278" fill="none" stroke="#2563eb" stroke-width="2.4" marker-end="url(#arr-blue)"/>
+  <rect x="358" y="196" width="48" height="24" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="382" y="212" text-anchor="middle" class="kv-txt">K, V</text>
+
+  <!-- Decoder Top: Linear + Softmax -> Output Probabilities -->
+  <line x1="552" y1="158" x2="552" y2="117" stroke="#059669" stroke-width="2.2" marker-end="url(#arr-green)"/>
+  <rect x="474" y="87" width="156" height="26" rx="8" fill="#059669" stroke="#047857" stroke-width="1.4"/>
+  <text x="552" y="104" text-anchor="middle" class="box-txt">Linear + Softmax</text>
+
+  <line x1="552" y1="87" x2="552" y2="73" stroke="#059669" stroke-width="2.2" marker-end="url(#arr-green)"/>
+  <rect x="458" y="44" width="188" height="25" rx="7" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+  <text x="552" y="60" text-anchor="middle" class="green-txt">Next-Token Probabilities</text>
+
+  <!-- Decoder Bottom: Positional Encoding + Shifted Output Embeddings -->
+  <circle cx="552" cy="418" r="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.8"/>
+  <text x="552" y="423" text-anchor="middle" class="op">+</text>
+
+  <rect x="590" y="405" width="136" height="26" rx="7" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.3"/>
+  <text x="658" y="422" text-anchor="middle" class="pe-txt">Positional Encoding</text>
+  <line x1="590" y1="418" x2="567" y2="418" stroke="#7c3aed" stroke-width="1.8" marker-end="url(#arr-purple)"/>
+
+  <line x1="552" y1="450" x2="552" y2="434" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+  <rect x="458" y="452" width="188" height="28" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="552" y="470" text-anchor="middle" class="pill-txt">Output Embeddings (shifted)</text>
+</svg>

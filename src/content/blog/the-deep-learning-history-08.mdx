@@ -1,0 +1,958 @@
+---
+title: "The Transformer & Self-Attention (2017): Attention Is All You Need"
+description: "Part 9 of the Deep Learning From Scratch series: how Vaswani et al. tore out recurrence completely—combining Scaled Dot-Product Attention, Multi-Head Attention, Sinusoidal Positional Encodings, and ResNet skip highways—building a full Transformer with backpropagation from scratch in NumPy."
+date: 2026-12-04
+tags: ["deep-learning", "machine-learning", "transformer", "attention", "sequence-modeling"]
+---
+
+*Welcome to Part 9 of our **Deep Learning From Scratch** series. In Part 8, we built GRUs and ResNets and watched additive highways unlock 152-layer vision models—yet sequence networks remained chained to `for t in range(T):`, starving parallel GPUs one word at a time. Today we step into **Act IV—Attention Takes Over**—and jump to June 2017, when eight researchers at Google published **"Attention Is All You Need,"** tore out recurrence completely, and built **The Transformer**—the universal backbone of modern AI.*
+
+---
+
+By early 2017, neural machine translation was already beating phrase-based statistical translators—powered by massive stacked LSTMs and GRUs (Parts 5 and 8). Yet underneath those victories sat two stubborn architectural bottlenecks that throwing bigger GPUs at the problem could not fix:
+
+1. **The sequential wall:** Even the sleekest GRU cannot compute hidden state $h_{50}$ until $h_{49}$ finishes. While CNNs (Parts 4 and 6) saturated every CUDA core across an image in parallel, recurrent networks forced GPU clusters to trudge through long documents one token at a time.
+2. **The distance penalty:** Information traveling from word 1 to word 100 in a recurrent network must survive 99 sequential state overwrites—an $O(T)$ path length where distant clues still compete inside one fixed-size hidden vector.
+
+A crack in that wall had already appeared in late 2014, when Dzmitry Bahdanau, Kyunghyun Cho, and Yoshua Bengio—followed by Minh-Thang Luong et al. in 2015—bolted an **attention** mechanism onto their RNN encoder–decoder. Instead of forcing the encoder to cram an entire source sentence into one final summary vector, attention let the decoder peek directly back at *every* encoder hidden state and compute a weighted average of the most relevant source words at each translation step.
+
+Attention immediately jumped translation quality—and planted a radical question inside Google Brain and Google Research. In June 2017, Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan Gomez, Łukasz Kaiser, and Illia Polosukhin asked: **if attention lets every token consult every other token directly in a single step, why keep the recurrent loop at all?**
+
+Their paper—***"Attention Is All You Need"***—ripped out every recurrent connection and built a sequence architecture purely from **Self-Attention**, **Positional Encodings**, **Feed-Forward layers**, and **ResNet's identity shortcuts**. On the WMT 2014 English-to-German benchmark, their **Transformer** hit **28.4 BLEU**—crushing every previous single model and ensemble by over 2 BLEU—and reached **41.8 BLEU** on English-to-French after just **3.5 days on 8 NVIDIA P100 GPUs**, a fraction of the training cost of recurrent state-of-the-art systems.
+
+---
+
+## 1. Scaled Dot-Product Attention: Content-Based Routing in $O(1)$ Hops
+
+At the heart of the Transformer sits a remarkably clean idea: treat every token representation as an entry in a **differentiable, soft key–value database**.
+
+Given a sequence of $T$ token embeddings stacked into a matrix $X \in \mathbb{R}^{T \times d_{\text{model}}}$, each token projects itself into three distinct roles using learned weight matrices $W^Q, W^K \in \mathbb{R}^{d_{\text{model}} \times d_k}$ and $W^V \in \mathbb{R}^{d_{\text{model}} \times d_v}$:
+
+$$
+Q = X W^Q, \qquad K = X W^K, \qquad V = X W^V
+$$
+
+Think of those three vectors intuitively:
+
+* **Query ($Q$):** *"What information am I looking for right now?"* (e.g., the pronoun `"it"` searching backward for the noun it refers to).
+* **Key ($K$):** *"What kind of information do I advertise?"* (e.g., `"animal"` advertising *"singular animate noun"*).
+* **Value ($V$):** *"What payload should I pass along if selected?"* (the rich semantic features to blend into the querying token).
+
+To decide how strongly token $i$ should attend to token $j$, we simply take the dot product between token $i$'s Query and token $j$'s Key, divide by $\sqrt{d_k}$, optionally add a mask $M$, normalize each row into probabilities via **Softmax**, and take the weighted sum of all Value vectors:
+
+$$
+\operatorname{Attention}(Q, K, V) = \operatorname{softmax}\!\left(\frac{Q K^{\top}}{\sqrt{d_k}} + M\right) V
+$$
+
+Notice what just disappeared: **`for t in range(T):` is gone.** The matrix product $Q K^{\top}$ scores *every* pair of tokens $(i, j)$ across the entire sequence in one parallel GPU matrix multiplication, cutting the maximum path length between any two words from $O(T)$ hops down to **$O(1)$**.
+
+### Why Divide by $\sqrt{d_k}$?
+
+That innocent denominator $\frac{1}{\sqrt{d_k}}$ is not cosmetic—without it, backpropagation quietly dies as head width grows.
+
+Suppose the coordinates of $q, k \in \mathbb{R}^{d_k}$ are independent random variables with mean $0$ and variance $1$. Then each product $q_m k_m$ has mean $0$ and variance $1$, so their sum across $d_k$ dimensions has mean $0$ and variance **$d_k$**:
+
+$$
+\operatorname{Var}(q \cdot k) = \sum_{m = 1}^{d_k} \operatorname{Var}(q_m k_m) = d_k \implies \operatorname{Std}(q \cdot k) = \sqrt{d_k}
+$$
+
+When $d_k = 64$ or $512$, raw dot products swing to $\pm 20$ or $\pm 50$. Feed huge logits into $\operatorname{softmax}$ and the distribution snaps into a razor-sharp one-hot spike ($[0, \dots, 1, \dots, 0]$), where the softmax Jacobian $\operatorname{diag}(p) - p p^{\top}$ collapses straight to **zero**—strangling gradients before learning even starts. Dividing by $\sqrt{d_k}$ resets the variance to **$1$** regardless of head dimension, keeping softmax right in its smooth, high-gradient operating zone.
+
+### Causal Masking ($M$): Parallel Training Without Cheating
+
+During **autoregressive** generation (predicting token $t+1$ from tokens $1 \dots t$), token $i$ must never peek at future tokens $j > i$. An RNN enforced causality automatically through its sequential loop; self-attention sees all tokens simultaneously unless we explicitly block the future.
+
+The fix is a single upper-triangular mask matrix $M \in \mathbb{R}^{T \times T}$ added *before* softmax:
+
+$$
+M_{ij} = \begin{cases} 0 & \text{if } j \le i \\ -\infty & \text{if } j > i \end{cases}
+$$
+
+Because $e^{-\infty} = 0$, every future entry turns into an exact **`0.00`** attention weight. Every position $1 \dots T$ still trains in parallel in one single matrix multiply—yet every position behaves strictly like a causal left-to-right predictor.
+
+> **Interactive Visual Resource:** Before moving to multiple heads, play with live Query–Key scores, softmax weights, and encoder vs. decoder masking in [Neural Network Visual's Self-Attention Explorer](https://www.nn-visual.com/attention).
+
+---
+
+## 2. Multi-Head Attention & Sinusoidal Positional Encodings
+
+One attention map per layer forces every token to blend all relationships into a single probability distribution. Consider the sentence: *"The animal didn't cross the street because **it** was too tired."* At the word `"it"`, the model simultaneously needs to track grammatical agreement (`was`), resolve pronoun coreference (`animal`), and respect local phrase boundaries (`because`).
+
+### Multi-Head Attention: Parallel Specialized Subspaces
+
+Instead of running one wide $d_{\text{model}}$-dimensional attention pass, **Multi-Head Attention** slices $d_{\text{model}}$ into $h$ independent attention heads—each operating in a smaller subspace of width $d_k = d_v = d_{\text{model}} / h$ (in Vaswani et al.'s base Transformer: $d_{\text{model}} = 512$, $h = 8$, $d_k = 64$). All $h$ heads execute in parallel, their outputs are concatenated back to width $d_{\text{model}}$, and a final linear layer $W^O \in \mathbb{R}^{d_{\text{model}} \times d_{\text{model}}}$ mixes information across heads:
+
+$$
+\operatorname{MultiHead}(Q, K, V) = \operatorname{Concat}(\text{head}_1, \dots, \text{head}_h)\, W^O
+$$
+
+$$
+\text{head}_i = \operatorname{Attention}\!\left(Q W_i^Q,\; K W_i^K,\; V W_i^V\right)
+$$
+
+Because each head operates at $1/h$ the width, running $h = 8$ parallel heads costs **roughly the same total FLOPs** as a single full-width head—while allowing individual heads to specialize automatically into syntax trackers, positional copiers, and long-range coreference detectors.
+
+![Scaled Dot-Product Attention and Multi-Head Attention architecture showing Q, K, V projections, scaling, optional causal mask, softmax weights, and parallel head concatenation](../../assets/blog/scaled_dot_product_attention.svg)
+
+### Sinusoidal Positional Encodings: Restoring Word Order Without Loops
+
+Deleting recurrence introduced one sneaky side effect: pure self-attention is **permutation-equivariant**. Shuffle the rows of $X$ and the attention weights shuffle identically—meaning without extra position signals, *"dog bites man"* and *"man bites dog"* look like the exact same unordered bag of words!
+
+Vaswani et al. restored order without adding a single sequential operation by stamping each position $pos \in \{0, 1, \dots, T-1\}$ with a deterministic **Sinusoidal Positional Encoding** vector $PE_{pos} \in \mathbb{R}^{d_{\text{model}}}$ added straight onto the token embeddings ($X_0 = \sqrt{d_{\text{model}}}\, E_{\text{tok}} + PE$):
+
+$$
+PE_{(pos,\, 2i)} = \sin\!\left(\frac{pos}{10000^{2i / d_{\text{model}}}}\right), \qquad PE_{(pos,\, 2i + 1)} = \cos\!\left(\frac{pos}{10000^{2i / d_{\text{model}}}}\right)
+$$
+
+Think of those dimensions like a **continuous binary clock**: low-index pairs ($i = 0, 1$) oscillate rapidly every couple of tokens like a second hand, while high-index pairs ($i \approx d_{\text{model}}/2$) turn smoothly over thousands of tokens like an hour hand. Better still, by basic trigonometry, shifting from $pos$ to $pos + \Delta$ for *any* fixed offset $\Delta$ is a **fixed linear $2 \times 2$ rotation** on every $(\sin, \cos)$ pair:
+
+$$
+\begin{bmatrix} \sin(\omega(pos + \Delta)) \\ \cos(\omega(pos + \Delta)) \end{bmatrix} = \begin{bmatrix} \cos(\omega \Delta) & \sin(\omega \Delta) \\ -\sin(\omega \Delta) & \cos(\omega \Delta) \end{bmatrix} \begin{bmatrix} \sin(\omega\, pos) \\ \cos(\omega\, pos) \end{bmatrix}
+$$
+
+Because relative shifts are purely linear transformations, $W^Q$ and $W^K$ can effortlessly learn relative-offset rules such as *"attend to the token 2 steps earlier"*—or, as we will prove in Section 4, *"mirror position $4 + k$ back to position $3 - k$"*!
+
+---
+
+## 3. Assembling the Full Transformer Block (and ResNet's Hidden Gift)
+
+Attention alone cannot build a deep neural network—stack raw attention layers without stabilization and activations quickly drift and gradients vanish. To turn attention into a rock-solid 6-layer (and later 100-layer) machine, Vaswani et al. wired two crucial components around every sublayer: **ResNet's identity shortcut** from Part 8 and **Layer Normalization**.
+
+![Complete 2017 Transformer Encoder-Decoder architecture highlighting ResNet Add & Norm residual skips, masked decoder self-attention, encoder-decoder cross-attention K/V bridge, and position-wise feed-forward blocks](../../assets/blog/transformer_architecture.svg)
+
+Every Transformer layer alternates between two clean sublayers, each wrapped inside an `Add & Norm` shell:
+
+$$
+\text{Out} = \operatorname{LayerNorm}\!\big(x + \operatorname{Sublayer}(x)\big)
+$$
+
+1. **Residual Connection (`x + Sublayer(x)`):** Directly inherited from Kaiming He's ResNet (Part 8). Just like in deep vision stacks, the parameter-free `+ x` wire gives gradients a direct additive express highway straight down to the embeddings—preventing signal degradation across deep stacks. *(Note: the 2017 paper placed LayerNorm **after** the residual addition—Post-LN; modern deep Transformers often move LayerNorm **before** the sublayer—Pre-LN, $x + \operatorname{Sublayer}(\operatorname{LayerNorm}(x))$—leaving the `+ x` highway completely unobstructed.)*
+2. **Layer Normalization:** Unlike CNNs' Batch Normalization (which normalizes across a mini-batch and struggles with variable-length sequences and single-token decoding), **LayerNorm** normalizes independently across the $d_{\text{model}}$ features of *each individual token* using learned scale $\gamma$ and shift $\beta$:
+
+$$
+\operatorname{LayerNorm}(x) = \gamma \odot \frac{x - \mu}{\sqrt{\sigma^2 + \varepsilon}} + \beta
+$$
+
+3. **Position-Wise Feed-Forward Network (FFN):** Self-attention *routes information horizontally across tokens*, while the FFN *processes features vertically inside each token independently*. It is literally a 2-layer MLP from Part 3 applied identically to every position, expanding width by $4\times$ ($512 \to 2048 \to 512$ in the 2017 base model):
+
+$$
+\operatorname{FFN}(x) = \max(0,\, x W_1 + b_1)\, W_2 + b_2
+$$
+
+### Three Flavors of Attention Inside One Architecture
+
+Look at the diagram above and notice how the original 2017 Encoder–Decoder Transformer reuses the *exact same* `MultiHeadAttention(Q, K, V)` block in three roles:
+
+* **Encoder Self-Attention (Bidirectional):** $Q, K, V$ all come from the encoder's previous layer with **no mask**. Every source token inspects the entire sentence simultaneously.
+* **Decoder Masked Self-Attention (Causal):** $Q, K, V$ all come from the decoder with the **upper-triangular $-\infty$ mask**, ensuring token $i$ only sees tokens $0 \dots i$.
+* **Encoder–Decoder Cross-Attention:** Queries $Q$ come from the decoder (*"what word do I need to translate next?"*), while Keys $K$ and Values $V$ flow straight across from the top of the **Encoder**—the direct parallelized descendant of Bahdanau's 2014 translation attention.
+
+### RNN / LSTM / GRU vs. CNN vs. Self-Attention at a Glance
+
+Table 1 of *"Attention Is All You Need"* crystallized why Self-Attention reshaped deep learning overnight (for sequence length $T$, model dimension $d$, and convolution kernel width $k$):
+
+| Layer Type | Complexity<br />per Layer | Sequential<br />Operations | Max Path<br />Length | Receptive<br />Field |
+| :--- | :---: | :---: | :---: | :---: |
+| **RNN / LSTM / GRU** | $O(T \cdot d^2)$ | $O(T)$<br />(serial bottleneck) | $O(T)$ | Full history<br />(compressed in $h_t$) |
+| **Convolutional (CNN)** | $O(k \cdot T \cdot d^2)$ | $O(1)$<br />(parallel) | $O(\log_k T)$ | Local window<br />(grows with depth) |
+| **Self-Attention** | $O(T^2 \cdot d)$ | $O(1)$<br />(fully parallel) | $O(1)$<br />(direct lookup) | Global sequence<br />(in every layer) |
+
+When sequence length $T$ is smaller than hidden width $d$ (which holds across typical sentence lengths), self-attention isn't only **fully parallel ($O(1)$ sequential steps)** and **instant-access ($O(1)$ path length)**—it is even **cheaper per layer** than a recurrent network! Its lone trade-off sits right in that second column: as context length $T$ grows huge, the **$O(T^2 \cdot d)$** attention matrix becomes quadratic—a scaling wall we will confront later in Act V.
+
+### Seeing a Transformer in Action
+
+Equations and static block diagrams give you the skeleton, but watching real vectors, Query–Key heatmaps, and matrix multiplies flow live makes the architecture click permanently. Explore these three interactive visual companions alongside our code:
+
+1. **[Neural Network Visual — Self-Attention](https://www.nn-visual.com/attention):** Inspect live token-to-token Query–Key dot products, softmax attention weights across individual heads, and the exact contrast between bidirectional encoder attention and causally masked decoder attention.
+2. **[Neural Network Visual — Transformer Pipeline](https://www.nn-visual.com/transformers):** Trace a full sentence step by step from input embeddings through stacked multi-head attention blocks and feed-forward networks all the way to next-token output probabilities.
+3. **[Brendan Bycroft's 3D LLM Visualization](https://bbycroft.net/llm):** Fly interactively inside a real running decoder-only Transformer rendered in 3D—zooming down to individual matrix multiplications, LayerNorm activations, causal attention heads, and softmax logits as the model solves a live sequence-sorting task.
+
+---
+
+## 4. Coding a Multi-Head Transformer From Scratch in NumPy
+
+Let's build a complete causal **Multi-Head Transformer**—`Sinusoidal PE`, `LayerNorm`, `MultiHeadSelfAttention`, `FeedForward`, `TransformerBlock` (`LayerNorm(x + Sublayer(x))`), full **analytical backpropagation** through every layer (including the exact softmax Jacobian, $1/\sqrt{d_k}$ scaling, and residual highways), and `Adam`—from scratch in pure NumPy.
+
+To prove that every single piece genuinely works, we train our 1-layer, 4-head Transformer on **4-token sequence reversal with repeats** (e.g., `F A B C | C B A F`, or `E F D D | D D F E`—all $6^4 = 1{,}296$ sequences, holding out `296` completely unseen sequences for testing). Allowing repeated symbols makes process-of-elimination impossible: the *only* way to generalize to unseen sequences is for attention heads to combine **Sinusoidal Positional Encodings** with **Self-Attention** to mirror position `4 -> 3`, `5 -> 2`, `6 -> 1`, and `7 -> 0` directly!
+
+```python
+import itertools
+import numpy as np
+
+
+def sinusoidal_positional_encoding(max_len: int, d_model: int) -> np.ndarray:
+    """Vaswani et al. (2017) sinusoidal positional encoding: (max_len, d_model)."""
+    pos = np.arange(max_len)[:, None]
+    div = np.exp(np.arange(0, d_model, 2) * (-np.log(10000.0) / d_model))
+    pe = np.zeros((max_len, d_model))
+    pe[:, 0::2] = np.sin(pos * div)
+    pe[:, 1::2] = np.cos(pos * div)
+    return pe
+
+
+def softmax(x: np.ndarray, axis: int = -1) -> np.ndarray:
+    shifted = x - np.max(x, axis=axis, keepdims=True)
+    exps = np.exp(shifted)
+    return exps / np.sum(exps, axis=axis, keepdims=True)
+
+
+class LayerNorm:
+    def __init__(self, d_model: int, eps: float = 1e-5):
+        self.gamma = np.ones(d_model)
+        self.beta = np.zeros(d_model)
+        self.eps = eps
+        self.cache = None
+
+    def forward(self, x: np.ndarray) -> np.ndarray:
+        mean = x.mean(axis=-1, keepdims=True)
+        var = x.var(axis=-1, keepdims=True)
+        inv_std = 1.0 / np.sqrt(var + self.eps)
+        x_hat = (x - mean) * inv_std
+        self.cache = (x_hat, inv_std)
+        return self.gamma * x_hat + self.beta
+
+    def backward(self, dout: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        x_hat, inv_std = self.cache
+        d = dout.shape[-1]
+        dgamma = np.sum(dout * x_hat, axis=(0, 1))
+        dbeta = np.sum(dout, axis=(0, 1))
+        dx_hat = dout * self.gamma
+        dx = (inv_std / d) * (
+            d * dx_hat
+            - np.sum(dx_hat, axis=-1, keepdims=True)
+            - x_hat * np.sum(dx_hat * x_hat, axis=-1, keepdims=True)
+        )
+        return dx, {"gamma": dgamma, "beta": dbeta}
+
+
+class MultiHeadSelfAttention:
+    def __init__(self, d_model: int, num_heads: int, rng):
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.d_k = d_model // num_heads
+        scale = 1.0 / np.sqrt(d_model)
+        self.W_q = rng.normal(0.0, scale, size=(d_model, d_model))
+        self.W_k = rng.normal(0.0, scale, size=(d_model, d_model))
+        self.W_v = rng.normal(0.0, scale, size=(d_model, d_model))
+        self.W_o = rng.normal(0.0, scale, size=(d_model, d_model))
+        self.cache = None
+        self.last_attn = None
+
+    def _split(self, x: np.ndarray) -> np.ndarray:
+        N, T, _ = x.shape
+        return x.reshape(N, T, self.num_heads, self.d_k).transpose(0, 2, 1, 3)
+
+    def _merge(self, x: np.ndarray) -> np.ndarray:
+        N, _, T, _ = x.shape
+        return x.transpose(0, 2, 1, 3).reshape(N, T, self.d_model)
+
+    def forward(self, x: np.ndarray, causal: bool = True) -> np.ndarray:
+        _, T, _ = x.shape
+        Q = self._split(x @ self.W_q)  # (N, H, T, d_k)
+        K = self._split(x @ self.W_k)
+        V = self._split(x @ self.W_v)
+
+        scores = (Q @ K.transpose(0, 1, 3, 2)) / np.sqrt(self.d_k)
+        if causal:
+            mask = np.triu(np.ones((T, T), dtype=bool), k=1)
+            scores = np.where(mask, -1e9, scores)
+
+        attn = softmax(scores, axis=-1)
+        context = self._merge(attn @ V)
+        out = context @ self.W_o
+        self.last_attn = attn
+        self.cache = (x, Q, K, V, attn, context)
+        return out
+
+    def backward(self, dout: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        x, Q, K, V, attn, context = self.cache
+        dW_o = np.einsum("ntd,nte->de", context, dout)
+        dcontext = self._split(dout @ self.W_o.T)
+
+        dattn = dcontext @ V.transpose(0, 1, 3, 2)
+        dV = attn.transpose(0, 1, 3, 2) @ dcontext
+
+        # Exact softmax Jacobian + 1/sqrt(d_k) scaling
+        dot = np.sum(dattn * attn, axis=-1, keepdims=True)
+        dscores = attn * (dattn - dot) / np.sqrt(self.d_k)
+
+        dQ_m = self._merge(dscores @ K)
+        dK_m = self._merge(dscores.transpose(0, 1, 3, 2) @ Q)
+        dV_m = self._merge(dV)
+
+        dW_q = np.einsum("ntd,nte->de", x, dQ_m)
+        dW_k = np.einsum("ntd,nte->de", x, dK_m)
+        dW_v = np.einsum("ntd,nte->de", x, dV_m)
+        dx = dQ_m @ self.W_q.T + dK_m @ self.W_k.T + dV_m @ self.W_v.T
+        return dx, {"W_q": dW_q, "W_k": dW_k, "W_v": dW_v, "W_o": dW_o}
+
+
+class FeedForward:
+    def __init__(self, d_model: int, d_ff: int, rng):
+        self.W1 = rng.normal(0.0, np.sqrt(2.0 / d_model), size=(d_model, d_ff))
+        self.b1 = np.zeros(d_ff)
+        self.W2 = rng.normal(0.0, np.sqrt(1.0 / d_ff), size=(d_ff, d_model))
+        self.b2 = np.zeros(d_model)
+        self.cache = None
+
+    def forward(self, x: np.ndarray) -> np.ndarray:
+        h_pre = x @ self.W1 + self.b1
+        h = np.maximum(0.0, h_pre)
+        self.cache = (x, h_pre, h)
+        return h @ self.W2 + self.b2
+
+    def backward(self, dout: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        x, h_pre, h = self.cache
+        dW2 = np.einsum("ntf,ntd->fd", h, dout)
+        db2 = dout.sum(axis=(0, 1))
+        dh = (dout @ self.W2.T) * (h_pre > 0.0)
+        dW1 = np.einsum("ntd,ntf->df", x, dh)
+        db1 = dh.sum(axis=(0, 1))
+        return dh @ self.W1.T, {"W1": dW1, "b1": db1, "W2": dW2, "b2": db2}
+
+
+class TransformerBlock:
+    """2017 Vaswani et al. block: LayerNorm(x + Sublayer(x)) around Attention & FFN."""
+
+    def __init__(self, d_model: int, num_heads: int, d_ff: int, rng):
+        self.attn = MultiHeadSelfAttention(d_model, num_heads, rng)
+        self.ln1 = LayerNorm(d_model)
+        self.ffn = FeedForward(d_model, d_ff, rng)
+        self.ln2 = LayerNorm(d_model)
+
+    def forward(self, x: np.ndarray, causal: bool = True) -> np.ndarray:
+        x1 = self.ln1.forward(x + self.attn.forward(x, causal=causal))
+        return self.ln2.forward(x1 + self.ffn.forward(x1))
+
+    def backward(self, dout: np.ndarray) -> tuple[np.ndarray, dict]:
+        d_res2, g_ln2 = self.ln2.backward(dout)
+        d_ffn, g_ffn = self.ffn.backward(d_res2)
+        dx1 = d_res2 + d_ffn  # ResNet residual shortcut
+
+        d_res1, g_ln1 = self.ln1.backward(dx1)
+        d_attn, g_attn = self.attn.backward(d_res1)
+        dx = d_res1 + d_attn  # ResNet residual shortcut
+        return dx, {"attn": g_attn, "ln1": g_ln1, "ffn": g_ffn, "ln2": g_ln2}
+
+
+class MiniTransformerLM:
+    def __init__(
+        self,
+        vocab_size: int,
+        max_len: int,
+        d_model: int = 32,
+        num_heads: int = 4,
+        d_ff: int = 64,
+        use_pe: bool = True,
+        seed: int = 42,
+    ):
+        rng = np.random.default_rng(seed)
+        self.d_model = d_model
+        self.use_pe = use_pe
+        self.W_emb = rng.normal(0.0, 0.25, size=(vocab_size, d_model))
+        self.pe = sinusoidal_positional_encoding(max_len, d_model)
+        self.block = TransformerBlock(d_model, num_heads, d_ff, rng)
+        self.W_out = rng.normal(0.0, 1.0 / np.sqrt(d_model), size=(d_model, vocab_size))
+        self.b_out = np.zeros(vocab_size)
+        self.cache = None
+        self._t, self._m, self._v = 0, {}, {}
+
+    def forward(self, token_ids: np.ndarray) -> np.ndarray:
+        _, T = token_ids.shape
+        x = self.W_emb[token_ids] * np.sqrt(self.d_model)
+        if self.use_pe:
+            x = x + self.pe[:T]
+        h = self.block.forward(x, causal=True)
+        self.cache = (token_ids, h)
+        return h @ self.W_out + self.b_out
+
+    def backward(self, dlogits: np.ndarray) -> dict:
+        token_ids, h = self.cache
+        dW_out = np.einsum("ntd,ntv->dv", h, dlogits)
+        db_out = dlogits.sum(axis=(0, 1))
+        dh, g_blk = self.block.backward(dlogits @ self.W_out.T)
+        dW_emb = np.zeros_like(self.W_emb)
+        np.add.at(dW_emb, token_ids, dh * np.sqrt(self.d_model))
+        return {"W_emb": dW_emb, "W_out": dW_out, "b_out": db_out, "block": g_blk}
+
+    def step_adam(self, grads: dict, lr: float = 0.015, b1: float = 0.9, b2: float = 0.98) -> None:
+        self._t += 1
+        items = [
+            ("W_emb", self.W_emb, grads["W_emb"]),
+            ("W_out", self.W_out, grads["W_out"]),
+            ("b_out", self.b_out, grads["b_out"]),
+        ]
+        for sub_name in ("attn", "ln1", "ffn", "ln2"):
+            sub = getattr(self.block, sub_name)
+            for k, g in grads["block"][sub_name].items():
+                items.append((f"{sub_name}.{k}", getattr(sub, k), g))
+        for name, param, grad in items:
+            m = self._m.get(name, np.zeros_like(param))
+            v = self._v.get(name, np.zeros_like(param))
+            m = b1 * m + (1.0 - b1) * grad
+            v = b2 * v + (1.0 - b2) * (grad * grad)
+            self._m[name], self._v[name] = m, v
+            param -= lr * (m / (1.0 - b1 ** self._t)) / (np.sqrt(v / (1.0 - b2 ** self._t)) + 1e-8)
+
+    def generate(self, prompt_ids: list[int], max_new: int = 4) -> list[int]:
+        seq = list(prompt_ids)
+        for _ in range(max_new):
+            logits = self.forward(np.array([seq]))
+            seq.append(int(np.argmax(logits[0, -1])))
+        return seq
+
+
+if __name__ == "__main__":
+    vocab = ["A", "B", "C", "D", "E", "F", "|"]
+    all_prefixes = np.array(list(itertools.product(range(6), repeat=4)))  # 1,296 sequences
+    rng = np.random.default_rng(7)
+    rng.shuffle(all_prefixes)
+
+    def make_xy(prefixes):
+        seqs = np.zeros((len(prefixes), 9), dtype=int)
+        seqs[:, :4], seqs[:, 4], seqs[:, 5:] = prefixes, 6, prefixes[:, ::-1]
+        return seqs[:, :-1], seqs[:, 1:]
+
+    X_tr, Y_tr = make_xy(all_prefixes[:1000])
+    X_te, Y_te = make_xy(all_prefixes[1000:])
+
+    for label, use_pe in [
+        ("Transformer (With Sinusoidal PE)", True),
+        ("Transformer (No Positional Enc.)", False),
+    ]:
+        model = MiniTransformerLM(vocab_size=7, max_len=8, d_model=32, num_heads=4, d_ff=64, use_pe=use_pe, seed=42)
+        batch_rng = np.random.default_rng(11)
+        for _ in range(200):
+            idx = batch_rng.integers(0, len(X_tr), size=64)
+            xb, yb = X_tr[idx], Y_tr[idx]
+            probs = softmax(model.forward(xb), axis=-1)
+            dlogits = np.zeros_like(probs)
+            d_t = probs[:, 4:8, :].copy()
+            d_t[np.arange(64)[:, None], np.arange(4)[None, :], yb[:, 4:8]] -= 1.0
+            dlogits[:, 4:8, :] = d_t / (64 * 4)
+            model.step_adam(model.backward(dlogits), lr=0.015)
+
+        te_probs = softmax(model.forward(X_te), axis=-1)[:, 4:8, :]
+        te_loss = -np.mean(np.log(te_probs[np.arange(len(X_te))[:, None], np.arange(4)[None, :], Y_te[:, 4:8]] + 1e-12))
+        preds = np.argmax(te_probs, axis=-1)
+        tok_acc = np.mean(preds == Y_te[:, 4:8]) * 100.0
+        exact = np.mean(np.all(preds == Y_te[:, 4:8], axis=-1)) * 100.0
+        print(f"{label} -> test loss: {te_loss:.4f} | token acc: {tok_acc:5.1f}% | exact seq: {exact:5.1f}%")
+
+        if use_pe:
+            sample = X_te[1, :5].tolist()
+            gen = model.generate(sample, max_new=4)
+            prompt_s = " ".join(vocab[i] for i in sample)
+            gen_s = " ".join(vocab[i] for i in gen[5:])
+            print(f"  Unseen autoregressive reversal: {prompt_s} -> {gen_s}")
+            model.forward(X_te[1:2])
+            keys_hdr = "  ".join(f"{vocab[i]:>4}" for i in X_te[1, :4])
+            print(f"  Head 1 attention -> keys:  {keys_hdr}")
+            for q_tok, row in zip([vocab[i] for i in X_te[1, 4:8]], model.block.attn.last_attn[0, 1, 4:8, :4]):
+                print(f"    query '{q_tok}'            :  " + "  ".join(f"{w:4.2f}" for w in row))
+```
+
+Run that script and watch self-attention discover the exact reversal mirror in under half a second—without a single recurrent loop:
+
+```text
+Transformer (With Sinusoidal PE) -> test loss: 0.0002 | token acc: 100.0% | exact seq: 100.0%
+  Unseen autoregressive reversal: F A B C | -> C B A F
+  Head 1 attention -> keys:     F     A     B     C
+    query '|'            :  0.00  0.00  0.00  1.00
+    query 'C'            :  0.00  0.05  0.88  0.07
+    query 'B'            :  0.11  0.73  0.15  0.01
+    query 'A'            :  0.78  0.20  0.01  0.00
+Transformer (No Positional Enc.) -> test loss: 1.1881 | token acc:  35.6% | exact seq:   0.3%
+```
+
+Look closely at what that 10-line output just proved:
+
+* **Zero recurrence, 100% generalization:** Across 296 completely unseen test sequences, our single-layer Transformer hits **`100.0%` exact sequence reversal** (`F A B C | -> C B A F`).
+* **Self-attention learns an anti-diagonal mirror:** Inspect `Head 1`'s attention matrix—query `'|'` locks `1.00` onto `C`, query `'C'` locks `0.88` onto `B`, query `'B'` locks `0.73` onto `A`, and query `'A'` locks `0.78` onto `F`. Every token jumps directly across the sequence in **one single hop** ($O(1)$ path length).
+* **Positional encodings are non-negotiable:** Strip out `self.pe[:T]` and exact-sequence accuracy crashes from **`100.0%` straight down to `0.3%`**—proving experimentally that self-attention without positional signals is order-blind.
+
+---
+
+## 5. The Universal Backbone—and What Comes Next
+
+Once researchers realized that a stack of `MultiHeadAttention + ResNet Skip + FFN` layers could scale almost effortlessly across hundreds of GPUs, the 2017 Encoder–Decoder Transformer quickly forked into three powerhouse families that unified nearly all of AI:
+
+* **Encoder-only (BERT, 2018):** Kept the bidirectional encoder stack and trained via masked token reconstruction—sweeping natural-language understanding, search, and classification benchmarks.
+* **Decoder-only (GPT family, 2018+):** Kept only the causally masked decoder stack (the exact architecture we just coded in Section 4!) and discovered that predicting the next token at massive scale unlocks emergent reasoning, coding, and dialogue.
+* **Encoder–Decoder & Cross-Modal (T5, Whisper, ViT, 2019–2020):** Kept the full translation bridge—and in 2020, **Vision Transformers (ViT)** showed you can slice an image into $16 \times 16$ patches, treat them as tokens, and beat ResNets on ImageNet without a single 2D convolution.
+
+Yet even as Transformers conquered text and unlocked smooth scaling laws across language, **generative modeling for images** remained stuck on the knife-edge we uncovered in Part 7. GANs could synthesize jaw-dropping faces, yet their zero-sum adversarial duel stayed notoriously fragile—prone to mode collapse, unstable oscillations, and missed diversity across complex visual distributions.
+
+Was there a way to generate photorealistic images with the calm, rock-solid training stability of supervised regression—without an adversarial Discriminator at all?
+
+In **Part 10**, we stay in Act IV and build **Denoising Diffusion Probabilistic Models (DDPM, 2020)** from scratch in NumPy—replacing GANs' adversarial tightrope walk with a gentle physical process: systematically burying clean data in Gaussian noise step by step, then training a neural network to reverse time and sculpt coherent samples straight back out of pure static.
+
+---
+
+## 6. Try It Yourself
+
+Edit the code below and click **[run]** to execute real Python + NumPy right in your browser. Train our 4-head causal Transformer and inspect its learned attention heatmaps in **Reversal & Heatmaps** (watch `Head 1`'s glowing anti-diagonal mirror and the dotted causal mask above the diagonal), test why $\frac{1}{\sqrt{d_k}}$ scaling and Sinusoidal Positional Encodings are mathematically essential in **PE & Scale Ablation**, or verify every single parameter's analytical gradient to $< 10^{-8}$ in **Grad Check**.
+
+export const transformerModuleCode = `import itertools
+import numpy as np
+
+
+VOCAB = ["A", "B", "C", "D", "E", "F", "|"]
+
+GLYPHS = {
+    "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+    "B": ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
+    "C": ["01111", "10000", "10000", "10000", "10000", "10000", "01111"],
+    "D": ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
+    "E": ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
+    "F": ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
+    "|": ["00100", "00100", "00100", "00100", "00100", "00100", "00100"],
+}
+
+
+def sinusoidal_positional_encoding(max_len: int, d_model: int) -> np.ndarray:
+    pos = np.arange(max_len)[:, None]
+    div = np.exp(np.arange(0, d_model, 2) * (-np.log(10000.0) / d_model))
+    pe = np.zeros((max_len, d_model))
+    pe[:, 0::2] = np.sin(pos * div)
+    pe[:, 1::2] = np.cos(pos * div)
+    return pe
+
+
+def softmax(x: np.ndarray, axis: int = -1) -> np.ndarray:
+    shifted = x - np.max(x, axis=axis, keepdims=True)
+    exps = np.exp(shifted)
+    return exps / np.sum(exps, axis=axis, keepdims=True)
+
+
+class LayerNorm:
+    def __init__(self, d_model: int, eps: float = 1e-5):
+        self.gamma = np.ones(d_model)
+        self.beta = np.zeros(d_model)
+        self.eps = eps
+        self.cache = None
+
+    def forward(self, x: np.ndarray) -> np.ndarray:
+        mean = x.mean(axis=-1, keepdims=True)
+        var = x.var(axis=-1, keepdims=True)
+        inv_std = 1.0 / np.sqrt(var + self.eps)
+        x_hat = (x - mean) * inv_std
+        self.cache = (x_hat, inv_std)
+        return self.gamma * x_hat + self.beta
+
+    def backward(self, dout: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        x_hat, inv_std = self.cache
+        d = dout.shape[-1]
+        dgamma = np.sum(dout * x_hat, axis=(0, 1))
+        dbeta = np.sum(dout, axis=(0, 1))
+        dx_hat = dout * self.gamma
+        dx = (inv_std / d) * (
+            d * dx_hat
+            - np.sum(dx_hat, axis=-1, keepdims=True)
+            - x_hat * np.sum(dx_hat * x_hat, axis=-1, keepdims=True)
+        )
+        return dx, {"gamma": dgamma, "beta": dbeta}
+
+
+class MultiHeadSelfAttention:
+    def __init__(self, d_model: int, num_heads: int, rng):
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.d_k = d_model // num_heads
+        scale = 1.0 / np.sqrt(d_model)
+        self.W_q = rng.normal(0.0, scale, size=(d_model, d_model))
+        self.W_k = rng.normal(0.0, scale, size=(d_model, d_model))
+        self.W_v = rng.normal(0.0, scale, size=(d_model, d_model))
+        self.W_o = rng.normal(0.0, scale, size=(d_model, d_model))
+        self.cache = None
+        self.last_attn = None
+
+    def _split(self, x: np.ndarray) -> np.ndarray:
+        N, T, _ = x.shape
+        return x.reshape(N, T, self.num_heads, self.d_k).transpose(0, 2, 1, 3)
+
+    def _merge(self, x: np.ndarray) -> np.ndarray:
+        N, _, T, _ = x.shape
+        return x.transpose(0, 2, 1, 3).reshape(N, T, self.d_model)
+
+    def forward(self, x: np.ndarray, causal: bool = True) -> np.ndarray:
+        _, T, _ = x.shape
+        Q = self._split(x @ self.W_q)
+        K = self._split(x @ self.W_k)
+        V = self._split(x @ self.W_v)
+
+        scores = (Q @ K.transpose(0, 1, 3, 2)) / np.sqrt(self.d_k)
+        if causal:
+            mask = np.triu(np.ones((T, T), dtype=bool), k=1)
+            scores = np.where(mask, -1e9, scores)
+
+        attn = softmax(scores, axis=-1)
+        context = self._merge(attn @ V)
+        out = context @ self.W_o
+        self.last_attn = attn
+        self.cache = (x, Q, K, V, attn, context)
+        return out
+
+    def backward(self, dout: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        x, Q, K, V, attn, context = self.cache
+        dW_o = np.einsum("ntd,nte->de", context, dout)
+        dcontext = self._split(dout @ self.W_o.T)
+
+        dattn = dcontext @ V.transpose(0, 1, 3, 2)
+        dV = attn.transpose(0, 1, 3, 2) @ dcontext
+
+        dot = np.sum(dattn * attn, axis=-1, keepdims=True)
+        dscores = attn * (dattn - dot) / np.sqrt(self.d_k)
+
+        dQ_m = self._merge(dscores @ K)
+        dK_m = self._merge(dscores.transpose(0, 1, 3, 2) @ Q)
+        dV_m = self._merge(dV)
+
+        dW_q = np.einsum("ntd,nte->de", x, dQ_m)
+        dW_k = np.einsum("ntd,nte->de", x, dK_m)
+        dW_v = np.einsum("ntd,nte->de", x, dV_m)
+        dx = dQ_m @ self.W_q.T + dK_m @ self.W_k.T + dV_m @ self.W_v.T
+        return dx, {"W_q": dW_q, "W_k": dW_k, "W_v": dW_v, "W_o": dW_o}
+
+
+class FeedForward:
+    def __init__(self, d_model: int, d_ff: int, rng):
+        self.W1 = rng.normal(0.0, np.sqrt(2.0 / d_model), size=(d_model, d_ff))
+        self.b1 = np.zeros(d_ff)
+        self.W2 = rng.normal(0.0, np.sqrt(1.0 / d_ff), size=(d_ff, d_model))
+        self.b2 = np.zeros(d_model)
+        self.cache = None
+
+    def forward(self, x: np.ndarray) -> np.ndarray:
+        h_pre = x @ self.W1 + self.b1
+        h = np.maximum(0.0, h_pre)
+        self.cache = (x, h_pre, h)
+        return h @ self.W2 + self.b2
+
+    def backward(self, dout: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        x, h_pre, h = self.cache
+        dW2 = np.einsum("ntf,ntd->fd", h, dout)
+        db2 = dout.sum(axis=(0, 1))
+        dh = (dout @ self.W2.T) * (h_pre > 0.0)
+        dW1 = np.einsum("ntd,ntf->df", x, dh)
+        db1 = dh.sum(axis=(0, 1))
+        return dh @ self.W1.T, {"W1": dW1, "b1": db1, "W2": dW2, "b2": db2}
+
+
+class TransformerBlock:
+    def __init__(self, d_model: int, num_heads: int, d_ff: int, rng):
+        self.attn = MultiHeadSelfAttention(d_model, num_heads, rng)
+        self.ln1 = LayerNorm(d_model)
+        self.ffn = FeedForward(d_model, d_ff, rng)
+        self.ln2 = LayerNorm(d_model)
+
+    def forward(self, x: np.ndarray, causal: bool = True) -> np.ndarray:
+        x1 = self.ln1.forward(x + self.attn.forward(x, causal=causal))
+        return self.ln2.forward(x1 + self.ffn.forward(x1))
+
+    def backward(self, dout: np.ndarray) -> tuple[np.ndarray, dict]:
+        d_res2, g_ln2 = self.ln2.backward(dout)
+        d_ffn, g_ffn = self.ffn.backward(d_res2)
+        dx1 = d_res2 + d_ffn
+
+        d_res1, g_ln1 = self.ln1.backward(dx1)
+        d_attn, g_attn = self.attn.backward(d_res1)
+        dx = d_res1 + d_attn
+        return dx, {"attn": g_attn, "ln1": g_ln1, "ffn": g_ffn, "ln2": g_ln2}
+
+
+class MiniTransformerLM:
+    def __init__(
+        self,
+        vocab_size: int,
+        max_len: int,
+        d_model: int = 32,
+        num_heads: int = 4,
+        d_ff: int = 64,
+        use_pe: bool = True,
+        seed: int = 42,
+    ):
+        rng = np.random.default_rng(seed)
+        self.d_model = d_model
+        self.use_pe = use_pe
+        self.W_emb = rng.normal(0.0, 0.25, size=(vocab_size, d_model))
+        self.pe = sinusoidal_positional_encoding(max_len, d_model)
+        self.block = TransformerBlock(d_model, num_heads, d_ff, rng)
+        self.W_out = rng.normal(0.0, 1.0 / np.sqrt(d_model), size=(d_model, vocab_size))
+        self.b_out = np.zeros(vocab_size)
+        self.cache = None
+        self._t, self._m, self._v = 0, {}, {}
+
+    def forward(self, token_ids: np.ndarray) -> np.ndarray:
+        _, T = token_ids.shape
+        x = self.W_emb[token_ids] * np.sqrt(self.d_model)
+        if self.use_pe:
+            x = x + self.pe[:T]
+        h = self.block.forward(x, causal=True)
+        self.cache = (token_ids, h)
+        return h @ self.W_out + self.b_out
+
+    def backward(self, dlogits: np.ndarray) -> dict:
+        token_ids, h = self.cache
+        dW_out = np.einsum("ntd,ntv->dv", h, dlogits)
+        db_out = dlogits.sum(axis=(0, 1))
+        dh, g_blk = self.block.backward(dlogits @ self.W_out.T)
+        dW_emb = np.zeros_like(self.W_emb)
+        np.add.at(dW_emb, token_ids, dh * np.sqrt(self.d_model))
+        return {"W_emb": dW_emb, "W_out": dW_out, "b_out": db_out, "block": g_blk}
+
+    def named_params(self, grads: dict):
+        yield "W_emb", self.W_emb, grads["W_emb"]
+        yield "W_out", self.W_out, grads["W_out"]
+        yield "b_out", self.b_out, grads["b_out"]
+        for sub_name in ("attn", "ln1", "ffn", "ln2"):
+            sub = getattr(self.block, sub_name)
+            for k, g in grads["block"][sub_name].items():
+                yield f"{sub_name}.{k}", getattr(sub, k), g
+
+    def step_adam(self, grads: dict, lr: float = 0.015, b1: float = 0.9, b2: float = 0.98) -> None:
+        self._t += 1
+        for name, param, grad in self.named_params(grads):
+            m = self._m.get(name, np.zeros_like(param))
+            v = self._v.get(name, np.zeros_like(param))
+            m = b1 * m + (1.0 - b1) * grad
+            v = b2 * v + (1.0 - b2) * (grad * grad)
+            self._m[name], self._v[name] = m, v
+            param -= lr * (m / (1.0 - b1 ** self._t)) / (np.sqrt(v / (1.0 - b2 ** self._t)) + 1e-8)
+
+    def generate(self, prompt_ids: list[int], max_new: int = 4) -> list[int]:
+        seq = list(prompt_ids)
+        for _ in range(max_new):
+            logits = self.forward(np.array([seq]))
+            seq.append(int(np.argmax(logits[0, -1])))
+        return seq
+
+
+def make_reversal_splits(seed: int = 7):
+    all_prefixes = np.array(list(itertools.product(range(6), repeat=4)))
+    rng = np.random.default_rng(seed)
+    rng.shuffle(all_prefixes)
+
+    def make_xy(prefixes):
+        seqs = np.zeros((len(prefixes), 9), dtype=int)
+        seqs[:, :4], seqs[:, 4], seqs[:, 5:] = prefixes, 6, prefixes[:, ::-1]
+        return seqs[:, :-1], seqs[:, 1:]
+
+    return make_xy(all_prefixes[:1000]), make_xy(all_prefixes[1000:])
+
+
+def _draw_glyph(img: np.ndarray, ch: str, x0: int, y0: int, color: tuple[int, int, int], scale: int = 2) -> None:
+    rows = GLYPHS.get(ch)
+    if not rows:
+        return
+    for r, row in enumerate(rows):
+        for c, bit in enumerate(row):
+            if bit == "1":
+                img[y0 + r * scale : y0 + (r + 1) * scale, x0 + c * scale : x0 + (c + 1) * scale] = color
+
+
+def render_attention_heatmap(weights: np.ndarray, tokens: list[str], cell: int = 26) -> np.ndarray:
+    """Render a T x T causal attention matrix into a dark-themed RGB image."""
+    T = len(tokens)
+    pad_l, pad_t, pad_r, pad_b = 30, 30, 10, 10
+    img = np.full((pad_t + T * cell + pad_b, pad_l + T * cell + pad_r, 3), (30, 30, 46), dtype=np.uint8)
+    stops = np.array([
+        [36, 39, 58],
+        [79, 70, 229],
+        [20, 184, 166],
+        [166, 227, 161],
+        [249, 226, 175],
+    ], dtype=np.float64)
+
+    for i in range(T):
+        _draw_glyph(img, tokens[i], 10, pad_t + i * cell + (cell - 14) // 2, (205, 214, 244), scale=2)
+        _draw_glyph(img, tokens[i], pad_l + i * cell + (cell - 10) // 2, 8, (148, 226, 213), scale=2)
+        for j in range(T):
+            y1, y2 = pad_t + i * cell + 2, pad_t + (i + 1) * cell - 2
+            x1, x2 = pad_l + j * cell + 2, pad_l + (j + 1) * cell - 2
+            if j > i:
+                img[y1:y2, x1:x2] = (24, 24, 37)
+                img[y1 + 5 : y2 - 5 : 4, x1 + 5 : x2 - 5 : 4] = (54, 58, 79)
+            else:
+                v = float(np.clip(weights[i, j], 0.0, 1.0)) * (len(stops) - 1)
+                lo = int(np.floor(v))
+                hi = min(lo + 1, len(stops) - 1)
+                rgb = stops[lo] * (1.0 - (v - lo)) + stops[hi] * (v - lo)
+                img[y1:y2, x1:x2] = rgb.astype(np.uint8)
+    return img
+
+
+def render_pe_heatmap(max_len: int = 48, d_model: int = 64) -> np.ndarray:
+    """Render Vaswani et al. sinusoidal positional encoding matrix [-1, 1] as RGB."""
+    pe = sinusoidal_positional_encoding(max_len, d_model)
+    norm = (pe + 1.0) * 0.5
+    c_neg = np.array([69, 71, 138], dtype=np.float64)
+    c_mid = np.array([30, 30, 46], dtype=np.float64)
+    c_pos = np.array([166, 227, 161], dtype=np.float64)
+    lo = norm < 0.5
+    t_lo = (norm / 0.5)[..., None]
+    t_hi = ((norm - 0.5) / 0.5)[..., None]
+    rgb = np.where(lo[..., None], c_neg * (1.0 - t_lo) + c_mid * t_lo, c_mid * (1.0 - t_hi) + c_pos * t_hi)
+    return np.repeat(np.repeat(rgb.astype(np.uint8), 4, axis=0), 4, axis=1)`;
+
+export const reversalHeatmapsMainCode = `import numpy as np
+from transformer import (
+    VOCAB,
+    MiniTransformerLM,
+    make_reversal_splits,
+    render_attention_heatmap,
+    softmax,
+)
+
+(X_tr, Y_tr), (X_te, Y_te) = make_reversal_splits(seed=7)
+model = MiniTransformerLM(vocab_size=7, max_len=8, d_model=32, num_heads=4, d_ff=64, use_pe=True, seed=42)
+batch_rng = np.random.default_rng(11)
+
+print("Training 1-layer, 4-head causal Transformer on 4-token sequence reversal (1,000 train / 296 unseen):\\n")
+print(f"{'Step':>4} | {'Train Loss':>10} | {'Unseen Tok Acc':>14} | {'Exact Reversal':>14}")
+print("-" * 52)
+
+for step in range(1, 201):
+    idx = batch_rng.integers(0, len(X_tr), size=64)
+    xb, yb = X_tr[idx], Y_tr[idx]
+    probs = softmax(model.forward(xb), axis=-1)
+    p_t, y_t = probs[:, 4:8, :], yb[:, 4:8]
+    loss = -np.mean(np.log(p_t[np.arange(64)[:, None], np.arange(4)[None, :], y_t] + 1e-12))
+
+    dlogits = np.zeros_like(probs)
+    d_t = p_t.copy()
+    d_t[np.arange(64)[:, None], np.arange(4)[None, :], y_t] -= 1.0
+    dlogits[:, 4:8, :] = d_t / (64 * 4)
+    model.step_adam(model.backward(dlogits), lr=0.015)
+
+    if step in (1, 50, 100, 150, 200):
+        te_preds = np.argmax(model.forward(X_te)[:, 4:8, :], axis=-1)
+        tok_acc = np.mean(te_preds == Y_te[:, 4:8]) * 100.0
+        exact = np.mean(np.all(te_preds == Y_te[:, 4:8], axis=-1)) * 100.0
+        print(f"{step:>4} | {loss:>10.4f} | {tok_acc:>13.1f}% | {exact:>13.1f}%")
+
+print("\\nAutoregressive greedy decoding on unseen prompts:")
+for k in (1, 2, 0):
+    prompt = X_te[k, :5].tolist()
+    gen = model.generate(prompt, max_new=4)
+    p_str = " ".join(VOCAB[i] for i in prompt)
+    g_str = " ".join(VOCAB[i] for i in gen[5:])
+    print(f"  {p_str}  ->  {g_str}")
+
+# Visualize all 4 attention heads on unseen prompt 'F A B C | C B A'
+sample = X_te[1]
+model.forward(sample[None, :])
+attn_heads = model.block.attn.last_attn[0]
+tokens = [VOCAB[i] for i in sample]
+for h in range(4):
+    show_image(render_attention_heatmap(attn_heads[h], tokens), f"Head {h} ({' '.join(tokens)})")
+
+print("\\nLook at Head 1 below: rows '|', C, B, A form a glowing anti-diagonal mirror onto C, B, A, F!")`;
+
+export const peAndScaleMainCode = `import numpy as np
+from transformer import (
+    MiniTransformerLM,
+    make_reversal_splits,
+    render_pe_heatmap,
+    softmax,
+)
+
+
+def softmax_jacobian_norm(p: np.ndarray) -> float:
+    """Mean Frobenius norm ||diag(p) - p p^T||_F measuring gradient health."""
+    s2 = np.sum(p ** 2, axis=-1)
+    s3 = np.sum(p ** 3, axis=-1)
+    return float(np.mean(np.sqrt(np.maximum(0.0, s2 - 2.0 * s3 + s2 ** 2))))
+
+
+# Part 1: Why divide Q K^T by sqrt(d_k)?
+rng = np.random.default_rng(42)
+print("Part 1: Variance & Softmax Gradient Collapse Without 1 / sqrt(d_k) Scaling:\\n")
+print(f"{'d_k':>5} | {'Std(raw)':>8} | {'Std(sc)':>7} | {'Max p(raw)':>10} | {'||J||(raw)':>10} | {'||J||(sc)':>10}")
+print("-" * 64)
+for d_k in (4, 32, 256, 2048):
+    q = rng.normal(size=(200, 1, d_k))
+    k = rng.normal(size=(200, 12, d_k))
+    raw = (q @ k.transpose(0, 2, 1))[:, 0, :]
+    sc = raw / np.sqrt(d_k)
+    p_raw, p_sc = softmax(raw, axis=-1), softmax(sc, axis=-1)
+    print(
+        f"{d_k:>5} | {raw.std():>8.2f} | {sc.std():>7.2f} | "
+        f"{p_raw.max(axis=-1).mean():>10.3f} | "
+        f"{softmax_jacobian_norm(p_raw):>10.3e} | {softmax_jacobian_norm(p_sc):>10.3e}"
+    )
+
+# Part 2: Positional Encoding ablation on sequence reversal
+(X_tr, Y_tr), (X_te, Y_te) = make_reversal_splits(seed=7)
+print("\\nPart 2: Reversal Accuracy With vs. Without Sinusoidal Positional Encoding (200 steps):\\n")
+for label, use_pe in [("With Sinusoidal PE   ", True), ("No Positional Enc.   ", False)]:
+    model = MiniTransformerLM(vocab_size=7, max_len=8, d_model=32, num_heads=4, d_ff=64, use_pe=use_pe, seed=42)
+    b_rng = np.random.default_rng(11)
+    for _ in range(200):
+        idx = b_rng.integers(0, len(X_tr), size=64)
+        xb, yb = X_tr[idx], Y_tr[idx]
+        probs = softmax(model.forward(xb), axis=-1)
+        dlogits = np.zeros_like(probs)
+        d_t = probs[:, 4:8, :].copy()
+        d_t[np.arange(64)[:, None], np.arange(4)[None, :], yb[:, 4:8]] -= 1.0
+        dlogits[:, 4:8, :] = d_t / (64 * 4)
+        model.step_adam(model.backward(dlogits), lr=0.015)
+
+    te_preds = np.argmax(model.forward(X_te)[:, 4:8, :], axis=-1)
+    tok_acc = np.mean(te_preds == Y_te[:, 4:8]) * 100.0
+    exact = np.mean(np.all(te_preds == Y_te[:, 4:8], axis=-1)) * 100.0
+    print(f"  {label} -> unseen token acc: {tok_acc:5.1f}% | exact reversal: {exact:5.1f}%")
+
+show_image(render_pe_heatmap(max_len=48, d_model=64), "Sinusoidal PE (48 pos x 64 dims)")
+print("\\nLeft columns oscillate fast (short wavelengths); right columns turn slowly (long wavelengths).")`;
+
+export const gradCheckMainCode = `import numpy as np
+from transformer import MiniTransformerLM
+
+
+def numerical_grad(fn, arr: np.ndarray, eps: float = 1e-6) -> np.ndarray:
+    grad = np.zeros_like(arr)
+    for idx in np.ndindex(arr.shape):
+        orig = arr[idx]
+        arr[idx] = orig + eps
+        loss_plus = fn()
+        arr[idx] = orig - eps
+        loss_minus = fn()
+        arr[idx] = orig
+        grad[idx] = (loss_plus - loss_minus) / (2.0 * eps)
+    return grad
+
+
+rng = np.random.default_rng(7)
+X_chk = np.array([[0, 2, 4, 1, 6, 1, 4, 2], [5, 3, 1, 0, 6, 0, 1, 3]])
+upstream = rng.normal(size=(2, 8, 7))
+
+model = MiniTransformerLM(vocab_size=7, max_len=8, d_model=8, num_heads=2, d_ff=12, use_pe=True, seed=3)
+model.forward(X_chk)
+grads = model.backward(upstream)
+
+print("Finite-difference backprop verification across every Transformer parameter:\\n")
+max_err = 0.0
+for name, param, analytic in model.named_params(grads):
+    numeric = numerical_grad(lambda: np.sum(model.forward(X_chk) * upstream), param)
+    err = float(np.max(np.abs(analytic - numeric)))
+    max_err = max(max_err, err)
+    expr = f"|d({name})_analytic - numeric|"
+    print(f"  max {expr:<38} = {err:.2e}")
+
+print(f"\\nOverall max error: {max_err:.2e}  ->  Status:", "PASS" if max_err < 1e-7 else "FAIL")`;
+
+<PythonRunner
+  title="transformer"
+  entrypoint="main.py"
+  packages={["numpy"]}
+  files={[
+    { name: "main.py", code: reversalHeatmapsMainCode },
+    { name: "transformer.py", code: transformerModuleCode },
+  ]}
+  presets={[
+    { label: "Reversal & Heatmaps", code: reversalHeatmapsMainCode },
+    { label: "PE & Scale Ablation", code: peAndScaleMainCode },
+    { label: "Grad Check", code: gradCheckMainCode },
+  ]}
+/>
