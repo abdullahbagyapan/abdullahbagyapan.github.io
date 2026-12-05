@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="420" viewBox="0 0 780 420">
+  <defs>
+    <style>
+      .title { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .panel-title { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .panel-sub { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.3px; fill: #64748b; }
+      .box-txt { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #ffffff; }
+      .box-sub { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 9.2px; font-weight: 600; fill: #e0e7ff; }
+      .dark-txt { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #1e293b; }
+      .amber-txt { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #92400e; }
+      .red-txt { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.8px; font-weight: 700; fill: #b91c1c; }
+      .green-txt { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.8px; font-weight: 700; fill: #047857; }
+      .purple-txt { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #6d28d9; }
+      .note { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 9.5px; font-weight: 700; fill: #475569; }
+      .loop-lbl { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10px; font-weight: 700; fill: #b45309; }
+    </style>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas background -->
+  <rect x="0" y="0" width="780" height="420" fill="#ffffff"/>
+
+  <!-- Title -->
+  <text x="390" y="28" text-anchor="middle" class="title">DDPM Training (Algorithm 1) &amp; Reverse Sampling (Algorithm 2)</text>
+
+  <!-- ==================== LEFT PANEL: TRAINING ==================== -->
+  <rect x="22" y="44" width="358" height="356" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+  <text x="201" y="67" text-anchor="middle" class="panel-title">Algorithm 1: Training (Noise Prediction)</text>
+  <text x="201" y="83" text-anchor="middle" class="panel-sub">No Discriminator — stable supervised MSE regression</text>
+
+  <!-- 3 Input pills: x_0, t, eps -->
+  <rect x="38" y="96" width="88" height="26" rx="7" fill="#ecfdf5" stroke="#059669" stroke-width="1.4"/>
+  <text x="82" y="113" text-anchor="middle" class="green-txt">Data x<tspan dy="2" font-size="8">0</tspan></text>
+
+  <rect x="142" y="96" width="96" height="26" rx="7" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.4"/>
+  <text x="190" y="113" text-anchor="middle" class="purple-txt">t ~ Unif(1..T)</text>
+
+  <rect x="254" y="96" width="108" height="26" rx="7" fill="#fef2f2" stroke="#dc2626" stroke-width="1.4"/>
+  <text x="308" y="113" text-anchor="middle" class="red-txt">ε ~ N(0, I)</text>
+
+  <!-- Arrows down into Mix box -->
+  <line x1="82" y1="122" x2="82" y2="145" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <line x1="190" y1="122" x2="190" y2="145" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <line x1="292" y1="122" x2="292" y2="145" stroke="#dc2626" stroke-width="1.8" marker-end="url(#arr-red)"/>
+
+  <!-- Closed-form Mix box -->
+  <rect x="44" y="149" width="272" height="32" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+  <text x="180" y="169" text-anchor="middle" class="amber-txt">
+    Mix:  x<tspan dy="2" font-size="8">t</tspan><tspan dy="-2" dx="2">= √ᾱ</tspan><tspan dy="2" font-size="8">t</tspan><tspan dy="-2" dx="2">· x</tspan><tspan dy="2" font-size="8">0</tspan><tspan dy="-2" dx="2">+ √(1 − ᾱ</tspan><tspan dy="2" font-size="8">t</tspan><tspan dy="-2">) · ε</tspan>
+  </text>
+
+  <!-- x_t down into Denoiser + t branch into Denoiser -->
+  <line x1="180" y1="181" x2="180" y2="205" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+  <text x="168" y="197" text-anchor="end" class="note">x<tspan dy="2" font-size="7.5">t</tspan><tspan dy="-2">, t</tspan></text>
+
+  <!-- Denoiser Network box -->
+  <rect x="44" y="209" width="272" height="46" rx="9" fill="#4f46e5" stroke="#3730a3" stroke-width="1.5"/>
+  <text x="180" y="229" text-anchor="middle" class="box-txt">
+    Time-Conditioned Denoiser  ε<tspan dy="2.5" font-size="8.5">θ</tspan><tspan dy="-2.5">(x</tspan><tspan dy="2.5" font-size="8.5">t</tspan><tspan dy="-2.5">, t)</tspan>
+  </text>
+  <text x="180" y="245" text-anchor="middle" class="box-sub">Sinusoidal Time Emb + ResNet Blocks</text>
+
+  <!-- Predicted noise eps_hat -> MSE Loss -->
+  <line x1="180" y1="255" x2="180" y2="285" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+  <text x="168" y="274" text-anchor="end" class="note">predicted ε̂</text>
+
+  <!-- True eps bypass wire straight down right side into MSE Loss -->
+  <circle cx="344" cy="122" r="3.5" fill="#dc2626"/>
+  <path d="M 344 122 L 344 298 Q 344 307 335 307 L 320 307" fill="none" stroke="#dc2626" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#arr-red)"/>
+  <text x="357" y="220" text-anchor="middle" class="note" fill="#b91c1c" transform="rotate(-90 357 220)">true target ε</text>
+
+  <!-- Simple MSE Loss box -->
+  <rect x="44" y="289" width="272" height="36" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6"/>
+  <text x="180" y="311" text-anchor="middle" class="red-txt">
+    MSE Loss:  L<tspan dy="2" font-size="8">simple</tspan><tspan dy="-2" dx="2">= ‖ε − ε</tspan><tspan dy="2" font-size="8">θ</tspan><tspan dy="-2">(x</tspan><tspan dy="2" font-size="8">t</tspan><tspan dy="-2">, t)‖²</tspan>
+  </text>
+
+  <!-- Backprop & Adam Update -->
+  <line x1="180" y1="325" x2="180" y2="348" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+  <rect x="74" y="352" width="212" height="28" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+  <text x="180" y="370" text-anchor="middle" class="green-txt">Backprop &amp; Update Weights θ</text>
+
+  <!-- ==================== RIGHT PANEL: SAMPLING ==================== -->
+  <rect x="394" y="44" width="364" height="356" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+  <text x="576" y="67" text-anchor="middle" class="panel-title">Algorithm 2: Reverse Sampling</text>
+  <text x="576" y="83" text-anchor="middle" class="panel-sub">Iteratively sculpt clean data x<tspan dy="2" font-size="8">0</tspan><tspan dy="-2" dx="2">from pure static x</tspan><tspan dy="2" font-size="8">T</tspan></text>
+
+  <!-- Start x_T ~ N(0, I) -->
+  <rect x="456" y="96" width="204" height="26" rx="7" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="558" y="113" text-anchor="middle" class="purple-txt">Start:  x<tspan dy="2" font-size="8">T</tspan><tspan dy="-2" dx="2">~ N(0, I)</tspan></text>
+
+  <!-- Dashed iterative loop box -->
+  <rect x="412" y="138" width="328" height="196" rx="12" fill="#ffffff" stroke="#f59e0b" stroke-width="1.6" stroke-dasharray="5 3"/>
+  <text x="426" y="154" class="loop-lbl">for t = T, T−1, …, 1:</text>
+
+  <!-- Entry arrow drawn above loop box so arrowhead cleanly meets Step 1 -->
+  <line x1="558" y1="122" x2="558" y2="156" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+
+  <!-- Step 1: Predict noise -->
+  <rect x="434" y="160" width="248" height="34" rx="8" fill="#4f46e5" stroke="#3730a3" stroke-width="1.4"/>
+  <text x="558" y="181" text-anchor="middle" class="box-txt">
+    1. Predict Noise:  ε̂ = ε<tspan dy="2" font-size="8">θ</tspan><tspan dy="-2">(x</tspan><tspan dy="2" font-size="8">t</tspan><tspan dy="-2">, t)</tspan>
+  </text>
+  <line x1="558" y1="194" x2="558" y2="212" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+
+  <!-- Step 2: Subtract scaled noise -->
+  <rect x="434" y="216" width="248" height="38" rx="8" fill="#2563eb" stroke="#1d4ed8" stroke-width="1.4"/>
+  <text x="558" y="233" text-anchor="middle" class="box-txt">2. Compute Denoised Mean μ<tspan dy="2" font-size="8">θ</tspan></text>
+  <text x="558" y="247" text-anchor="middle" class="box-sub">
+    (1 / √α<tspan dy="1.5" font-size="7.5">t</tspan><tspan dy="-1.5">) · (x</tspan><tspan dy="1.5" font-size="7.5">t</tspan><tspan dy="-1.5" dx="1.5">− ((1−α</tspan><tspan dy="1.5" font-size="7.5">t</tspan><tspan dy="-1.5">) / √(1−ᾱ</tspan><tspan dy="1.5" font-size="7.5">t</tspan><tspan dy="-1.5">)) · ε̂)</tspan>
+  </text>
+  <line x1="558" y1="254" x2="558" y2="272" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+
+  <!-- Step 3: Add small reverse noise -->
+  <rect x="434" y="276" width="248" height="38" rx="8" fill="#0d9488" stroke="#0f766e" stroke-width="1.4"/>
+  <text x="558" y="293" text-anchor="middle" class="box-txt">3. Step to x<tspan dy="2" font-size="8">t−1</tspan></text>
+  <text x="558" y="307" text-anchor="middle" class="box-sub">
+    x<tspan dy="1.5" font-size="7.5">t−1</tspan><tspan dy="-1.5" dx="2">= μ</tspan><tspan dy="1.5" font-size="7.5">θ</tspan><tspan dy="-1.5" dx="2">+ σ</tspan><tspan dy="1.5" font-size="7.5">t</tspan><tspan dy="-1.5" dx="1.5">· z   (z = 0 at t = 1)</tspan>
+  </text>
+
+  <!-- Amber loop-back arrow along right edge of loop box -->
+  <path d="M 682 295 L 708 295 Q 718 295 718 285 L 718 187 Q 718 177 708 177 L 688 177" fill="none" stroke="#d97706" stroke-width="2.4" marker-end="url(#arr-amber)"/>
+  <text x="729" y="236" text-anchor="middle" class="loop-lbl" transform="rotate(-90 729 236)">t ← t − 1</text>
+
+  <!-- Output x_0 -->
+  <line x1="558" y1="314" x2="558" y2="348" stroke="#059669" stroke-width="2.2" marker-end="url(#arr-green)"/>
+  <rect x="454" y="352" width="208" height="28" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+  <text x="558" y="370" text-anchor="middle" class="green-txt">Return Clean Sample  x<tspan dy="2" font-size="8">0</tspan></text>
+</svg>

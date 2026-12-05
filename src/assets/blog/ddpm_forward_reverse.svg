@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="395" viewBox="0 0 780 395">
+  <defs>
+    <style>
+      .title { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .card-label { font-family: 'DejaVu Serif', Georgia, serif; font-size: 13.5px; font-style: italic; font-weight: 700; fill: #0f172a; }
+      .card-sub { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 9.8px; font-weight: 600; fill: #64748b; }
+      .pill-amber { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.8px; font-weight: 700; fill: #92400e; }
+      .pill-red { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10px; font-weight: 700; fill: #b91c1c; }
+      .pill-green { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #047857; }
+      .dots { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 18px; font-weight: 700; fill: #64748b; }
+      .step-lbl { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 9.5px; font-weight: 700; fill: #475569; }
+      .legend { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.5px; fill: #475569; }
+    </style>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas background -->
+  <rect x="0" y="0" width="780" height="395" fill="#ffffff"/>
+
+  <!-- Main Title -->
+  <text x="390" y="28" text-anchor="middle" class="title">Diffusion Models (DDPM, 2020) — Forward Noising vs. Reverse Denoising</text>
+
+  <!-- Outer frame -->
+  <rect x="24" y="44" width="732" height="310" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+
+  <!-- ==================== CLOSED-FORM TRAINING SHORTCUT ARC ==================== -->
+  <path d="M 110 146 C 110 74, 484 74, 484 140" fill="none" stroke="#d97706" stroke-width="2.4" stroke-dasharray="6 4" marker-end="url(#arr-amber)"/>
+  <rect x="148" y="55" width="320" height="26" rx="13" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.4"/>
+  <text x="308" y="72" text-anchor="middle" class="pill-amber">
+    O(1) Training Jump:  x<tspan dy="2.5" font-size="8.5">t</tspan><tspan dy="-2.5" dx="2">= √ᾱ</tspan><tspan dy="2.5" font-size="8.5">t</tspan><tspan dy="-2.5" dx="2">· x</tspan><tspan dy="2.5" font-size="8.5">0</tspan><tspan dy="-2.5" dx="2">+ √(1 − ᾱ</tspan><tspan dy="2.5" font-size="8.5">t</tspan><tspan dy="-2.5">) · ε</tspan>
+  </text>
+
+  <!-- Forward lane subtitle -->
+  <text x="580" y="114" text-anchor="middle" class="pill-red">Forward q(x<tspan dy="2" font-size="8">t</tspan><tspan dy="-2" dx="2">| x</tspan><tspan dy="2" font-size="8">t−1</tspan><tspan dy="-2">): fixed noise →</tspan></text>
+
+  <!-- ==================== CARD 1: x_0 (CLEAN DATA) ==================== -->
+  <rect x="54" y="148" width="112" height="112" rx="12" fill="#1e1e2e" stroke="#059669" stroke-width="2"/>
+  <!-- 6 sharp emerald clusters in a hexagon around (110, 204), radius 34 -->
+  <g fill="#a6e3a1">
+    <!-- Angle 0: (144, 204) -->
+    <circle cx="144" cy="204" r="3"/><circle cx="142" cy="201" r="2.2"/><circle cx="146" cy="206" r="2.2"/><circle cx="143" cy="207" r="2"/>
+    <!-- Angle 60: (127, 175) -->
+    <circle cx="127" cy="175" r="3"/><circle cx="125" cy="172" r="2.2"/><circle cx="129" cy="177" r="2.2"/><circle cx="129" cy="173" r="2"/>
+    <!-- Angle 120: (93, 175) -->
+    <circle cx="93" cy="175" r="3"/><circle cx="91" cy="177" r="2.2"/><circle cx="95" cy="173" r="2.2"/><circle cx="91" cy="173" r="2"/>
+    <!-- Angle 180: (76, 204) -->
+    <circle cx="76" cy="204" r="3"/><circle cx="74" cy="202" r="2.2"/><circle cx="78" cy="206" r="2.2"/><circle cx="75" cy="207" r="2"/>
+    <!-- Angle 240: (93, 233) -->
+    <circle cx="93" cy="233" r="3"/><circle cx="91" cy="231" r="2.2"/><circle cx="95" cy="235" r="2.2"/><circle cx="91" cy="236" r="2"/>
+    <!-- Angle 300: (127, 233) -->
+    <circle cx="127" cy="233" r="3"/><circle cx="125" cy="235" r="2.2"/><circle cx="129" cy="231" r="2.2"/><circle cx="128" cy="236" r="2"/>
+  </g>
+  <text x="110" y="278" text-anchor="middle" class="card-label">x<tspan dy="3" font-size="9.5">0</tspan></text>
+  <text x="110" y="293" text-anchor="middle" class="card-sub">Clean Data (6 modes)</text>
+
+  <!-- ==================== ARROWS 1 <-> 2 ==================== -->
+  <line x1="170" y1="184" x2="232" y2="184" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-red)"/>
+  <text x="203" y="176" text-anchor="middle" class="step-lbl" fill="#b91c1c">q(x<tspan dy="2" font-size="7.5">1</tspan><tspan dy="-2" dx="2">| x</tspan><tspan dy="2" font-size="7.5">0</tspan><tspan dy="-2">)</tspan></text>
+  <line x1="236" y1="224" x2="174" y2="224" stroke="#059669" stroke-width="2.2" marker-end="url(#arr-green)"/>
+  <text x="203" y="241" text-anchor="middle" class="step-lbl" fill="#047857">p<tspan dy="2" font-size="7.5">θ</tspan><tspan dy="-2">(x</tspan><tspan dy="2" font-size="7.5">0</tspan><tspan dy="-2" dx="2">| x</tspan><tspan dy="2" font-size="7.5">1</tspan><tspan dy="-2">)</tspan></text>
+
+  <!-- ==================== CARD 2: x_1 (SLIGHT NOISE) ==================== -->
+  <rect x="240" y="148" width="112" height="112" rx="12" fill="#1e1e2e" stroke="#94a3b8" stroke-width="1.6"/>
+  <g fill="#94e2d5">
+    <!-- Slightly dispersed 6 clusters around (296, 204) -->
+    <circle cx="330" cy="204" r="2.3"/><circle cx="324" cy="197" r="2.1"/><circle cx="335" cy="211" r="2.1"/><circle cx="326" cy="212" r="2"/>
+    <circle cx="313" cy="175" r="2.3"/><circle cx="306" cy="169" r="2.1"/><circle cx="320" cy="180" r="2.1"/><circle cx="316" cy="167" r="2"/>
+    <circle cx="279" cy="175" r="2.3"/><circle cx="272" cy="181" r="2.1"/><circle cx="286" cy="169" r="2.1"/><circle cx="274" cy="168" r="2"/>
+    <circle cx="262" cy="204" r="2.3"/><circle cx="257" cy="196" r="2.1"/><circle cx="268" cy="211" r="2.1"/><circle cx="256" cy="210" r="2"/>
+    <circle cx="279" cy="233" r="2.3"/><circle cx="271" cy="227" r="2.1"/><circle cx="287" cy="239" r="2.1"/><circle cx="276" cy="242" r="2"/>
+    <circle cx="313" cy="233" r="2.3"/><circle cx="305" cy="239" r="2.1"/><circle cx="321" cy="227" r="2.1"/><circle cx="318" cy="240" r="2"/>
+  </g>
+  <text x="296" y="278" text-anchor="middle" class="card-label">x<tspan dy="3" font-size="9.5">1</tspan></text>
+  <text x="296" y="293" text-anchor="middle" class="card-sub">Lightly Noised</text>
+
+  <!-- ==================== ARROWS 2 <-> 3 (ELLIPSIS) ==================== -->
+  <line x1="356" y1="184" x2="420" y2="184" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-red)"/>
+  <text x="390" y="209" text-anchor="middle" class="dots">···</text>
+  <line x1="424" y1="224" x2="360" y2="224" stroke="#059669" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arr-green)"/>
+
+  <!-- ==================== CARD 3: x_t (MID-NOISE) ==================== -->
+  <rect x="428" y="148" width="112" height="112" rx="12" fill="#1e1e2e" stroke="#f59e0b" stroke-width="1.8"/>
+  <g fill="#f9e2af" opacity="0.9">
+    <!-- Diffuse cloud around (484, 204) -->
+    <circle cx="516" cy="198" r="2"/><circle cx="508" cy="180" r="2"/><circle cx="496" cy="168" r="2"/><circle cx="478" cy="173" r="2"/>
+    <circle cx="462" cy="182" r="2"/><circle cx="452" cy="196" r="2"/><circle cx="456" cy="216" r="2"/><circle cx="468" cy="230" r="2"/>
+    <circle cx="486" cy="238" r="2"/><circle cx="506" cy="231" r="2"/><circle cx="519" cy="215" r="2"/><circle cx="498" cy="192" r="2"/>
+    <circle cx="472" cy="195" r="2"/><circle cx="479" cy="214" r="2"/><circle cx="495" cy="216" r="2"/><circle cx="484" cy="184" r="2"/>
+    <circle cx="464" cy="204" r="2"/><circle cx="505" cy="206" r="2"/><circle cx="489" cy="226" r="2"/><circle cx="474" cy="222" r="2"/>
+    <circle cx="512" cy="171" r="2"/><circle cx="455" cy="174" r="2"/><circle cx="459" cy="236" r="2"/><circle cx="515" cy="235" r="2"/>
+  </g>
+  <text x="484" y="278" text-anchor="middle" class="card-label">x<tspan dy="3" font-size="9.5">t</tspan></text>
+  <text x="484" y="293" text-anchor="middle" class="card-sub">Intermediate Step t</text>
+
+  <!-- ==================== ARROWS 3 <-> 4 (ELLIPSIS) ==================== -->
+  <line x1="544" y1="184" x2="606" y2="184" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-red)"/>
+  <text x="577" y="209" text-anchor="middle" class="dots">···</text>
+  <line x1="610" y1="224" x2="548" y2="224" stroke="#059669" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arr-green)"/>
+
+  <!-- ==================== CARD 4: x_T (PURE GAUSSIAN NOISE) ==================== -->
+  <rect x="614" y="148" width="112" height="112" rx="12" fill="#1e1e2e" stroke="#dc2626" stroke-width="2"/>
+  <g fill="#f38ba8" opacity="0.92">
+    <!-- Isotropic Gaussian static around (670, 204) -->
+    <circle cx="670" cy="204" r="2"/><circle cx="663" cy="197" r="2"/><circle cx="678" cy="198" r="2"/><circle cx="672" cy="213" r="2"/>
+    <circle cx="658" cy="210" r="2"/><circle cx="684" cy="209" r="2"/><circle cx="668" cy="186" r="2"/><circle cx="681" cy="185" r="2"/>
+    <circle cx="654" cy="188" r="2"/><circle cx="664" cy="222" r="2"/><circle cx="679" cy="224" r="2"/><circle cx="649" cy="202" r="2"/>
+    <circle cx="693" cy="201" r="2"/><circle cx="671" cy="173" r="2"/><circle cx="656" cy="175" r="2"/><circle cx="688" cy="177" r="2"/>
+    <circle cx="645" cy="181" r="2"/><circle cx="699" cy="187" r="2"/><circle cx="647" cy="221" r="2"/><circle cx="694" cy="222" r="2"/>
+    <circle cx="669" cy="236" r="2"/><circle cx="653" cy="233" r="2"/><circle cx="686" cy="236" r="2"/><circle cx="638" cy="205" r="2"/>
+    <circle cx="704" cy="208" r="2"/><circle cx="674" cy="161" r="2"/><circle cx="641" cy="166" r="2"/><circle cx="699" cy="238" r="2"/>
+  </g>
+  <text x="670" y="278" text-anchor="middle" class="card-label">x<tspan dy="3" font-size="9.5">T</tspan></text>
+  <text x="670" y="293" text-anchor="middle" class="card-sub">Pure Static N(0, I)</text>
+
+  <!-- ==================== BOTTOM REVERSE DENOISING BANNER ==================== -->
+  <rect x="122" y="312" width="536" height="28" rx="14" fill="#ecfdf5" stroke="#059669" stroke-width="1.4"/>
+  <text x="390" y="330" text-anchor="middle" class="pill-green">
+    ← Reverse Denoising p<tspan dy="2.5" font-size="8.5">θ</tspan><tspan dy="-2.5">(x</tspan><tspan dy="2.5" font-size="8.5">t−1</tspan><tspan dy="-2.5" dx="2">| x</tspan><tspan dy="2.5" font-size="8.5">t</tspan><tspan dy="-2.5">): neural denoiser ε</tspan><tspan dy="2.5" font-size="8.5">θ</tspan><tspan dy="-2.5">(x</tspan><tspan dy="2.5" font-size="8.5">t</tspan><tspan dy="-2.5">, t) peels away noise step by step</tspan>
+  </text>
+
+  <!-- ==================== FOOTER LEGEND ==================== -->
+  <line x1="114" y1="376" x2="142" y2="376" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-red)"/>
+  <text x="150" y="380" class="legend">Forward noising (fixed)</text>
+
+  <line x1="306" y1="376" x2="334" y2="376" stroke="#d97706" stroke-width="2.2" stroke-dasharray="5 3" marker-end="url(#arr-amber)"/>
+  <text x="342" y="380" class="legend">Closed-form shortcut</text>
+
+  <line x1="494" y1="376" x2="522" y2="376" stroke="#059669" stroke-width="2.2" marker-end="url(#arr-green)"/>
+  <text x="530" y="380" class="legend">Learned reverse denoising</text>
+</svg>

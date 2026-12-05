@@ -1,0 +1,723 @@
+---
+title: "Diffusion Models & DDPM (2020): Sculpting Reality Out of Pure Noise"
+description: "Part 10 of the Deep Learning From Scratch series: how Jonathan Ho, Ajay Jain, and Pieter Abbeel turned non-equilibrium thermodynamics into rock-solid generative AI—unpacking forward noising, the O(1) closed-form jump, noise prediction, and reverse denoising by building a DDPM from scratch in NumPy."
+date: 2026-12-05
+tags: ["deep-learning", "machine-learning", "diffusion-models", "ddpm", "generative-ai"]
+---
+
+*Welcome to Part 10 of our **Deep Learning From Scratch** series. In Part 9, we built The Transformer and watched self-attention unify sequence modeling and unlock smooth scaling laws—yet high-fidelity visual generation was still trapped inside the fragile minimax duel of GANs (Part 7). Today we finish **Act IV** by jumping to June 2020, when **Denoising Diffusion Probabilistic Models (DDPM)** traded the adversarial tightrope walk for a calm physical process: systematically dissolving data into pure static, then training a neural network to reverse time and sculpt reality back out of noise.*
+
+---
+
+By 2020, generative modeling faced an awkward trilemma. Every major family excelled at two things while struggling badly with the third:
+
+* **GANs (Part 7, 2014):** Produced razor-sharp images in a single forward pass—yet their zero-sum game between Generator and Discriminator remained notoriously unstable, prone to vanishing gradients, wild oscillations, and **mode collapse** (forgetting whole chunks of the data distribution).
+* **Variational Autoencoders (VAEs, 2013):** Trained stably with clean maximum-likelihood bounds and covered every mode—yet their pixel-wise reconstruction terms tended to produce soft, slightly blurry outputs.
+* **Autoregressive pixel models:** Captured exact likelihoods cleanly—yet generating a $256 \times 256$ photo one pixel at a time was painfully slow.
+
+Quietly sitting on the shelf since 2015 was a strange, physics-inspired fourth idea. Jascha Sohl-Dickstein, Eric Weiss, Niru Maheswaranathan, and Surya Ganguli had borrowed a trick from **non-equilibrium thermodynamics**: drop ink into a glass of water and diffusion irreversibly smears structure into uniform chaos; take infinitesimally small reverse steps, and even a messy distribution can be reconstructed from pure Gaussian static. In 2019, Yang Song and Stefano Ermon connected that intuition to **Score Matching**—estimating the vector field of gradients $\nabla_x \log p(x)$ pointing uphill toward real data.
+
+Then in June 2020, **Jonathan Ho, Ajay Jain, and Pieter Abbeel** at UC Berkeley published ***"Denoising Diffusion Probabilistic Models" (DDPM)***—and unlocked the missing engineering key. By re-parameterizing the reverse process to predict the **added noise $\varepsilon$** instead of clean pixels, and simplifying the daunting variational lower bound down to plain **Mean Squared Error (MSE)**, DDPM hit an astonishing **3.17 FID on CIFAR-10**—matching state-of-the-art GANs with zero Discriminator, zero minimax instability, and full mode coverage. Overnight, diffusion became the engine behind modern image and video generation.
+
+---
+
+## 1. The Forward Process: Destroying Structure in $O(1)$ Closed Form
+
+A DDPM begins by doing something seemingly pointless: **ruining your training data on purpose.**
+
+Given a real data point $x_0 \sim q(x_0)$ and a fixed variance schedule $0 < \beta_1 < \beta_2 < \dots < \beta_T < 1$ (in Ho et al. 2020: $T = 1{,}000$ steps, linearly ramping from $\beta_1 = 10^{-4}$ to $\beta_T = 0.02$), the **forward diffusion process** $q$ nudges the sample toward standard Gaussian noise one tiny step at a time:
+
+$$
+q(x_t \mid x_{t-1}) = \mathcal{N}\!\left(x_t;\; \sqrt{1 - \beta_t}\, x_{t-1},\; \beta_t I\right)
+$$
+
+Notice that subtle shrinkage factor $\sqrt{1 - \beta_t}$ in front of $x_{t-1}$. It is not arbitrary—it is **variance-preserving**. Whenever $x_{t-1}$ has unit variance, shrinking it by $\sqrt{1 - \beta_t}$ and adding independent Gaussian noise of variance $\beta_t$ yields total variance $(1 - \beta_t) + \beta_t = 1$. Across all $T$ steps, activations never explode and smoothly converge to an exact standard normal distribution $x_T \sim \mathcal{N}(0, I)$.
+
+![Forward noising process q and learned reverse denoising process p_theta across timesteps x_0 to x_T, highlighting the O(1) closed-form training jump](../../assets/blog/ddpm_forward_reverse.svg)
+
+### The Closed-Form Reparameterization Shortcut
+
+At first glance, training looks painfully slow—do we really have to simulate 500 sequential noising steps just to obtain $x_{500}$?
+
+No! Because a linear combination of independent Gaussians is still a single Gaussian, define the per-step signal retention $\alpha_t = 1 - \beta_t$ and the **cumulative signal retention** $\bar{\alpha}_t = \prod_{s = 1}^{t} \alpha_s$. Unrolling the recursion algebraically collapses $t$ sequential steps into one **exact $O(1)$ jump** directly from $x_0$ to any timestep $t$:
+
+$$
+q(x_t \mid x_0) = \mathcal{N}\!\left(x_t;\; \sqrt{\bar{\alpha}_t}\, x_0,\; (1 - \bar{\alpha}_t) I\right)
+$$
+
+Written in reparameterized form for a single random noise draw $\varepsilon \sim \mathcal{N}(0, I)$:
+
+$$
+x_t = \sqrt{\bar{\alpha}_t}\, x_0 + \sqrt{1 - \bar{\alpha}_t}\, \varepsilon
+$$
+
+Stare at the two coefficients $\sqrt{\bar{\alpha}_t}$ and $\sqrt{1 - \bar{\alpha}_t}$:
+
+* Their squares always sum to **$1$** ($\bar{\alpha}_t + (1 - \bar{\alpha}_t) = 1$).
+* Near $t = 1$, $\bar{\alpha}_t \approx 1$: $x_t$ is almost pure data with a whisper of static.
+* Near $t = T$, $\bar{\alpha}_t \approx 0$: $x_t$ is indistinguishable from pure random noise $\mathcal{N}(0, I)$.
+* During training, we can pick a random timestep $t \sim \text{Uniform}(\{1, \dots, T\})$ for every example in a mini-batch and teleport straight to $x_t$ in one vectorized multiply-add!
+
+---
+
+## 2. The Reverse Process: Why Predicting Noise ($\varepsilon$) Changed Everything
+
+Destroying a painting into static takes zero intelligence. Running the film **backward**—turning pure static $x_T \sim \mathcal{N}(0, I)$ step by step back into a sharp, coherent sample $x_0$—is where the neural network earns its keep.
+
+We cannot write down the exact reverse transition $q(x_{t-1} \mid x_t)$ analytically because reversing diffusion requires knowing the global data distribution $q(x_0)$. Yet a classical theorem from Feller (1949) guarantees that as long as each forward step $\beta_t$ is small, the true reverse transition is *also* Gaussian! So we train a neural network with parameters $\theta$ to approximate every reverse step:
+
+$$
+p_\theta(x_{t-1} \mid x_t) = \mathcal{N}\!\left(x_{t-1};\; \mu_\theta(x_t, t),\; \Sigma_\theta(x_t, t)\right)
+$$
+
+Better still, if we peek at the clean starting point $x_0$ during training, Bayes' rule makes the **true posterior** $q(x_{t-1} \mid x_t, x_0) = \mathcal{N}(x_{t-1}; \tilde{\mu}_t(x_t, x_0), \tilde{\beta}_t I)$ completely tractable in closed form:
+
+$$
+\tilde{\mu}_t(x_t, x_0) = \frac{1}{\sqrt{\alpha_t}}\!\left(x_t - \frac{1 - \alpha_t}{\sqrt{1 - \bar{\alpha}_t}}\, \varepsilon\right), \qquad \tilde{\beta}_t = \frac{1 - \bar{\alpha}_{t-1}}{1 - \bar{\alpha}_t}\, \beta_t
+$$
+
+### Ho et al.'s Breakthrough: Drop Everything Except Noise MSE
+
+Look closely at $\tilde{\mu}_t$ above: since the network is already given $x_t$ as input, the *only* unknown inside $\tilde{\mu}_t$ is the exact noise vector $\varepsilon$ that was mixed into $x_0$!
+
+Ho et al. made two bold design choices that transformed diffusion from a delicate math curiosity into a practical juggernaut:
+
+1. **Predict $\varepsilon$ instead of $\mu$ or $x_0$:** Train a single network $\varepsilon_\theta(x_t, t)$ to look at a noisy sample $x_t$ and timestep $t$, and estimate the Gaussian noise $\varepsilon$ hiding inside it.
+2. **Strip the messy variational weights:** The full Evidence Lower Bound (ELBO) weights every timestep by complicated signal-to-noise ratios. Ho et al. discovered that throwing away those weights and minimizing a **plain unweighted MSE loss** actually improved sample quality dramatically:
+
+$$
+\mathcal{L}_{\text{simple}}(\theta) = \mathbb{E}_{t,\, x_0,\, \varepsilon}\!\left[\left\|\varepsilon - \varepsilon_\theta\!\left(\sqrt{\bar{\alpha}_t}\, x_0 + \sqrt{1 - \bar{\alpha}_t}\, \varepsilon,\; t\right)\right\|^2\right]
+$$
+
+Pause and compare $\mathcal{L}_{\text{simple}}$ against Part 7's adversarial GAN minimax game. There is **no second network**, **no saddle point**, and **no fragile player balance**. Every training step is dead-simple supervised regression: add known noise $\varepsilon$, ask the network to guess $\varepsilon$, minimize squared error!
+
+### The Deep Connection to Score Matching
+
+Why does guessing random noise teach a model the geometry of reality? Differentiate the log-density of $q(x_t \mid x_0)$ with respect to $x_t$:
+
+$$
+\nabla_{x_t} \log q(x_t \mid x_0) = -\frac{x_t - \sqrt{\bar{\alpha}_t}\, x_0}{1 - \bar{\alpha}_t} = -\frac{\varepsilon}{\sqrt{1 - \bar{\alpha}_t}}
+$$
+
+Up to a positive scale factor, **negating the predicted noise ($-\varepsilon_\theta(x_t, t)$) IS the score function $\nabla_{x_t} \log p_t(x_t)$**—a vector field of compass arrows pointing uphill toward regions of high data density! When you subtract predicted noise during reverse sampling, you are literally riding gradient ascent straight out of pure static onto the data manifold.
+
+![Side-by-side flowchart of DDPM Algorithm 1 training loop (noise MSE) and Algorithm 2 iterative reverse sampling loop](../../assets/blog/ddpm_training_sampling.svg)
+
+### Iterative Reverse Sampling (Algorithm 2)
+
+Once $\varepsilon_\theta$ is trained, generating a brand-new sample starts from pure Gaussian static $x_T \sim \mathcal{N}(0, I)$ and marches backward from $t = T$ down to $t = 1$:
+
+$$
+x_{t-1} = \frac{1}{\sqrt{\alpha_t}}\!\left(x_t - \frac{1 - \alpha_t}{\sqrt{1 - \bar{\alpha}_t}}\, \varepsilon_\theta(x_t, t)\right) + \sigma_t z, \qquad z \sim \begin{cases} \mathcal{N}(0, I) & \text{if } t > 1 \\ 0 & \text{if } t = 1 \end{cases}
+$$
+
+where $\sigma_t = \sqrt{\tilde{\beta}_t}$ (or $\sqrt{\beta_t}$). Why add fresh random noise $\sigma_t z$ during intermediate denoising steps instead of gliding deterministically? Because stochastic Langevin jitter prevents points from getting trapped in shallow saddle ridges and ensures the full diversity of the data distribution is explored!
+
+*(And just months later, Jiaming Song, Chenlin Meng, and Stefano Ermon showed in **DDIM (2020)** that the exact same trained denoiser $\varepsilon_\theta$ can also run as a deterministic probability-flow ODE—skipping straight across a 10-step or 50-step sub-grid for $4\times$ to $20\times$ faster generation without retraining a single weight!)*
+
+---
+
+## 3. Time Conditioning, Noise Schedules, and DDPM vs. GANs
+
+Notice something remarkable inside our denoiser $\varepsilon_\theta(x_t, t)$: **one single network** must act like a coarse global sculptor at $t = T$ (when $x_t$ is 99% static) and a surgical fine-detail polisher at $t = 1$ (when $x_t$ is 99% clean). How does it know which job it is doing?
+
+1. **Sinusoidal Time Embeddings (Inherited from Part 9):** Rather than feeding raw integer $t$ as a single scalar, Ho et al. borrowed the **exact sinusoidal positional encoding** from Vaswani et al.'s Transformer (Part 9) to map $t \mapsto e_t \in \mathbb{R}^{d_t}$, then injected $e_t$ via learned linear projections straight into **every residual block** (`h + W_t e_t`).
+2. **ResNet + Self-Attention Backbone (Inherited from Parts 4, 8, and 9):** For image synthesis, Ho et al. wired a **U-Net** (encoder–decoder CNN with skip bridges) built out of **ResNet residual blocks** (Part 8) plus **Self-Attention layers** (Part 9) at the $16 \times 16$ bottleneck—unifying three earlier chapters of our series inside one denoiser.
+3. **Linear vs. Cosine Variance Schedules:** Ho et al.'s original linear $\beta_t$ ramp worked beautifully on high-res images, yet on smaller resolutions or fewer steps it can wash out signal too quickly in the last third of the chain. In 2021, Nichol and Dhariwal introduced the **cosine schedule**, defining $\bar{\alpha}_t$ smoothly with $\cos^2$ so signal decays gently across the entire timeline.
+
+### Generative Paradigms at a Glance: VAE vs. GAN vs. DDPM
+
+| Property | VAE<br />(2013) | GAN<br />(2014) | DDPM<br />(2020) |
+| :--- | :---: | :---: | :---: |
+| **Training Objective** | ELBO<br />(Recon + KL) | Minimax duel<br />(Zero-sum game) | Simple noise MSE<br />$\|\varepsilon - \varepsilon_\theta(x_t, t)\|^2$ |
+| **Training Stability** | High<br />(single loss) | Fragile<br />(oscillation / collapse) | Very high<br />(supervised regression) |
+| **Mode Coverage** | Full diversity | Prone to<br />mode collapse | Full diversity<br />(all modes covered) |
+| **Sample Fidelity** | Slightly blurry | Razor-sharp | Razor-sharp<br />(surpassed GANs) |
+| **Sampling Cost** | Fast<br />($1$ forward pass) | Fast<br />($1$ forward pass) | Slow<br />($T = 40\text{–}1000$ steps) |
+
+---
+
+## 4. Coding a Complete DDPM From Scratch in NumPy
+
+Let's test DDPM on the exact benchmark built to expose GAN mode collapse: a **6-Mode Gaussian Ring** (six tightly separated clusters arranged around a circle of radius $1.55$, cluster $\sigma = 0.08$).
+
+Below is a complete, pure-NumPy DDPM with zero external ML libraries:
+
+* **Sinusoidal Time Embeddings** (from Part 9) injected directly into **ResNet Residual Blocks** (`TimeResBlock`, from Part 8) with smooth `SiLU` activations.
+* Full **analytical backpropagation** through every layer and `Adam` updates.
+* **Algorithm 1** (closed-form $O(1)$ forward noising + simple MSE noise prediction), **Algorithm 2** (40-step stochastic DDPM reverse sampling), and a 10-step deterministic **DDIM** sampler reusing the exact same trained weights!
+
+```python
+import numpy as np
+
+
+def sinusoidal_time_embedding(t: np.ndarray, dim: int = 16) -> np.ndarray:
+    """Transformer-style sinusoidal embedding for diffusion timestep t: (N,) -> (N, dim)."""
+    half = dim // 2
+    freqs = np.exp(np.arange(half) * (-np.log(1000.0) / max(1, half - 1)))
+    angles = t[:, None] * freqs[None, :]
+    return np.concatenate([np.sin(angles), np.cos(angles)], axis=1)
+
+
+def silu(x: np.ndarray) -> np.ndarray:
+    s = 1.0 / (1.0 + np.exp(-np.clip(x, -40.0, 40.0)))
+    return x * s
+
+
+def silu_grad(x: np.ndarray, dout: np.ndarray) -> np.ndarray:
+    s = 1.0 / (1.0 + np.exp(-np.clip(x, -40.0, 40.0)))
+    return dout * (s * (1.0 + x * (1.0 - s)))
+
+
+def make_schedule(T: int = 40, beta_start: float = 1e-3, beta_end: float = 0.20) -> dict:
+    """Linear variance schedule (Ho et al., 2020) and precomputed closed-form factors."""
+    betas = np.linspace(beta_start, beta_end, T)
+    alphas = 1.0 - betas
+    alpha_bar = np.cumprod(alphas)
+    alpha_bar_prev = np.concatenate([[1.0], alpha_bar[:-1]])
+    posterior_var = betas * (1.0 - alpha_bar_prev) / (1.0 - alpha_bar)
+    return {
+        "T": T,
+        "betas": betas,
+        "alphas": alphas,
+        "alpha_bar": alpha_bar,
+        "sqrt_alpha_bar": np.sqrt(alpha_bar),
+        "sqrt_one_minus_alpha_bar": np.sqrt(1.0 - alpha_bar),
+        "posterior_std": np.sqrt(np.maximum(posterior_var, 1e-20)),
+    }
+
+
+class TimeResBlock:
+    """ResNet-style residual block with additive sinusoidal time conditioning."""
+
+    def __init__(self, dim: int, time_dim: int, rng):
+        s = np.sqrt(2.0 / dim) * 0.5
+        self.W1 = rng.normal(0.0, s, size=(dim, dim))
+        self.b1 = np.zeros(dim)
+        self.Wt = rng.normal(0.0, np.sqrt(1.0 / time_dim), size=(time_dim, dim))
+        self.W2 = rng.normal(0.0, s, size=(dim, dim))
+        self.b2 = np.zeros(dim)
+        self.cache = None
+
+    def forward(self, x: np.ndarray, t_emb: np.ndarray) -> np.ndarray:
+        z1 = x @ self.W1 + self.b1 + t_emb @ self.Wt
+        a1 = silu(z1)
+        out = x + (a1 @ self.W2 + self.b2)  # Identity skip highway (Part 8)
+        self.cache = (x, t_emb, z1, a1)
+        return out
+
+    def backward(self, dout: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        x, t_emb, z1, a1 = self.cache
+        dW2, db2 = a1.T @ dout, dout.sum(axis=0)
+        dz1 = silu_grad(z1, dout @ self.W2.T)
+        dW1, db1, dWt = x.T @ dz1, dz1.sum(axis=0), t_emb.T @ dz1
+        return dout + dz1 @ self.W1.T, {"W1": dW1, "b1": db1, "Wt": dWt, "W2": dW2, "b2": db2}
+
+
+class DenoiserNet:
+    """Time-conditioned noise predictor eps_theta(x_t, t)."""
+
+    def __init__(self, data_dim: int = 2, time_dim: int = 16, hidden: int = 64, seed: int = 42):
+        rng = np.random.default_rng(seed)
+        self.time_dim = time_dim
+        self.W_in = rng.normal(0.0, np.sqrt(2.0 / (data_dim + time_dim)), size=(data_dim + time_dim, hidden))
+        self.b_in = np.zeros(hidden)
+        self.blk1 = TimeResBlock(hidden, time_dim, rng)
+        self.blk2 = TimeResBlock(hidden, time_dim, rng)
+        self.W_out = rng.normal(0.0, 1.0 / np.sqrt(hidden), size=(hidden, data_dim))
+        self.b_out = np.zeros(data_dim)
+        self.cache = None
+        self._step, self._m, self._v = 0, {}, {}
+
+    def forward(self, x_t: np.ndarray, t: np.ndarray) -> np.ndarray:
+        t_emb = sinusoidal_time_embedding(t.astype(np.float64), self.time_dim)
+        inp = np.concatenate([x_t, t_emb], axis=1)
+        z0 = inp @ self.W_in + self.b_in
+        h0 = silu(z0)
+        h1 = self.blk1.forward(h0, t_emb)
+        h2 = self.blk2.forward(h1, t_emb)
+        self.cache = (inp, z0, h2)
+        return h2 @ self.W_out + self.b_out
+
+    def backward(self, dout: np.ndarray) -> tuple[np.ndarray, dict]:
+        inp, z0, h2 = self.cache
+        dW_out, db_out = h2.T @ dout, dout.sum(axis=0)
+        dh1, g2 = self.blk2.backward(dout @ self.W_out.T)
+        dh0, g1 = self.blk1.backward(dh1)
+        dz0 = silu_grad(z0, dh0)
+        dW_in, db_in = inp.T @ dz0, dz0.sum(axis=0)
+        dx_t = (dz0 @ self.W_in.T)[:, : dout.shape[1]]
+        return dx_t, {"W_in": dW_in, "b_in": db_in, "blk1": g1, "blk2": g2, "W_out": dW_out, "b_out": db_out}
+
+    def step_adam(self, grads: dict, lr: float = 5e-3, b1: float = 0.9, b2: float = 0.999) -> None:
+        self._step += 1
+        items = [
+            ("W_in", self.W_in, grads["W_in"]),
+            ("b_in", self.b_in, grads["b_in"]),
+            ("W_out", self.W_out, grads["W_out"]),
+            ("b_out", self.b_out, grads["b_out"]),
+        ]
+        for bname, blk in (("blk1", self.blk1), ("blk2", self.blk2)):
+            for k, g in grads[bname].items():
+                items.append((f"{bname}.{k}", getattr(blk, k), g))
+        for name, p, g in items:
+            m = b1 * self._m.get(name, np.zeros_like(p)) + (1.0 - b1) * g
+            v = b2 * self._v.get(name, np.zeros_like(p)) + (1.0 - b2) * (g * g)
+            self._m[name], self._v[name] = m, v
+            p -= lr * (m / (1.0 - b1 ** self._step)) / (np.sqrt(v / (1.0 - b2 ** self._step)) + 1e-8)
+
+
+def sample_6_modes(n: int, rng, radius: float = 1.55, std: float = 0.08) -> np.ndarray:
+    angles = np.linspace(0.0, 2.0 * np.pi, 6, endpoint=False)
+    centers = np.column_stack([radius * np.cos(angles), radius * np.sin(angles)])
+    return centers[rng.integers(0, 6, size=n)] + rng.normal(0.0, std, size=(n, 2))
+
+
+def evaluate_modes(pts: np.ndarray, radius: float = 1.55) -> tuple[int, float, float]:
+    angles = np.linspace(0.0, 2.0 * np.pi, 6, endpoint=False)
+    centers = np.column_stack([radius * np.cos(angles), radius * np.sin(angles)])
+    dists = np.linalg.norm(pts[:, None, :] - centers[None, :, :], axis=2)
+    nearest_d, nearest_id = dists.min(axis=1), dists.argmin(axis=1)
+    on_mode = nearest_d < 0.35
+    counts = np.bincount(nearest_id[on_mode], minlength=6)
+    return int(np.sum(counts >= len(pts) // 18)), float(on_mode.mean() * 100.0), float(nearest_d.mean())
+
+
+def ddpm_sample(net: DenoiserNet, sched: dict, n: int, rng) -> np.ndarray:
+    """Algorithm 2 (Ho et al., 2020): iterative reverse denoising from x_T ~ N(0, I)."""
+    x = rng.normal(0.0, 1.0, size=(n, 2))
+    for t in reversed(range(sched["T"])):
+        eps_hat = net.forward(x, np.full(n, t, dtype=int))
+        a_t, ab_t = sched["alphas"][t], sched["alpha_bar"][t]
+        mean = (1.0 / np.sqrt(a_t)) * (x - ((1.0 - a_t) / np.sqrt(1.0 - ab_t)) * eps_hat)
+        x = mean + sched["posterior_std"][t] * rng.normal(0.0, 1.0, size=x.shape) if t > 0 else mean
+    return x
+
+
+def ddim_sample(net: DenoiserNet, sched: dict, n: int, rng, num_steps: int = 10) -> np.ndarray:
+    """Deterministic DDIM sampler (Song et al., 2020) reusing the exact same denoiser."""
+    ts = np.linspace(sched["T"] - 1, 0, num_steps, dtype=int)
+    x = rng.normal(0.0, 1.0, size=(n, 2))
+    for i, t in enumerate(ts):
+        eps_hat = net.forward(x, np.full(n, t, dtype=int))
+        ab_t = sched["alpha_bar"][t]
+        x0_hat = np.clip((x - np.sqrt(1.0 - ab_t) * eps_hat) / np.sqrt(ab_t), -3.0, 3.0)
+        if i == len(ts) - 1:
+            x = x0_hat
+        else:
+            ab_prev = sched["alpha_bar"][ts[i + 1]]
+            x = np.sqrt(ab_prev) * x0_hat + np.sqrt(1.0 - ab_prev) * eps_hat
+    return x
+
+
+if __name__ == "__main__":
+    sched = make_schedule(T=40)
+    net = DenoiserNet(data_dim=2, time_dim=16, hidden=64, seed=42)
+    rng = np.random.default_rng(7)
+
+    # Algorithm 1: Train eps_theta(x_t, t) with simple MSE noise prediction
+    for step in range(1, 1601):
+        x0 = sample_6_modes(128, rng)
+        t = rng.integers(0, sched["T"], size=128)
+        eps = rng.normal(0.0, 1.0, size=x0.shape)
+        x_t = sched["sqrt_alpha_bar"][t, None] * x0 + sched["sqrt_one_minus_alpha_bar"][t, None] * eps
+
+        diff = net.forward(x_t, t) - eps
+        loss = float(np.mean(diff ** 2))
+        _, grads = net.backward((2.0 / diff.size) * diff)
+        lr = 6e-3 * (0.15 + 0.85 * 0.5 * (1.0 + np.cos(np.pi * step / 1600)))
+        net.step_adam(grads, lr=lr)
+
+        if step in (1, 400, 800, 1200, 1600):
+            gen = ddpm_sample(net, sched, 600, np.random.default_rng(0))
+            cov, on_mode, dist = evaluate_modes(gen)
+            print(f"Step {step:4d} | MSE loss: {loss:.4f} | Modes: {cov}/6 | On-mode: {on_mode:5.1f}% | Mean dist: {dist:.3f}")
+
+    fast = ddim_sample(net, sched, 600, np.random.default_rng(0), num_steps=10)
+    cov_f, on_f, dist_f = evaluate_modes(fast)
+    print(f"DDIM (10 steps, 4x faster) | Modes: {cov_f}/6 | On-mode: {on_f:5.1f}% | Mean dist: {dist_f:.3f}")
+```
+
+Run that script and watch pure Gaussian noise calmly crystallize onto all six clusters—zero adversarial juggling, zero mode collapse:
+
+```text
+Step    1 | MSE loss: 1.9097 | Modes: 0/6 | On-mode:   0.2% | Mean dist: 25.881
+Step  400 | MSE loss: 0.4005 | Modes: 4/6 | On-mode:  44.0% | Mean dist: 0.408
+Step  800 | MSE loss: 0.3302 | Modes: 6/6 | On-mode:  79.3% | Mean dist: 0.244
+Step 1200 | MSE loss: 0.3241 | Modes: 6/6 | On-mode:  94.3% | Mean dist: 0.150
+Step 1600 | MSE loss: 0.1917 | Modes: 6/6 | On-mode:  94.3% | Mean dist: 0.131
+DDIM (10 steps, 4x faster) | Modes: 6/6 | On-mode:  83.2% | Mean dist: 0.166
+```
+
+Look closely at three details inside that output:
+
+* **Smooth, boringly stable convergence:** Every 400 steps, mean distance to the nearest cluster center shrinks monotonically (`25.88 -> 0.408 -> 0.244 -> 0.150 -> 0.131`, closing right in on the theoretical noise floor of $\approx 0.10$ for $\sigma = 0.08$ clusters).
+* **Zero mode collapse (`6/6` modes covered):** Unlike a GAN that can fixate on a single cluster that tricks its Discriminator, every mode shows up equally in the MSE training objective—forcing the denoiser to carve crisp probability basins around all six clusters simultaneously (`94.3%` on-mode).
+* **Same denoiser, 4× faster sampling:** Switching from 40-step stochastic `ddpm_sample` to 10-step deterministic `ddim_sample` requires **zero retraining**—proving that once $\varepsilon_\theta(x_t, t)$ learns the score field, you can trade speed against fidelity purely at inference time.
+
+---
+
+## 5. Diffusion Meets Transformers—and the Scaling Wall Ahead
+
+Within two years of Ho et al.'s 2020 paper, Diffusion models overtook GANs across nearly every visual frontier:
+
+* **Classifier-Free Guidance (Ho & Salimans, 2022):** Let a single denoiser condition on text prompts by steering $\varepsilon_\theta(x_t, t, c)$ away from unconditional noise toward prompt-aligned structure—turning plain English descriptions into photorealistic artwork.
+* **Latent Diffusion (Rombach et al., 2022 — Stable Diffusion):** Instead of diffusing millions of raw RGB pixels, compress images into a compact latent grid first, slashing training and sampling cost by an order of magnitude.
+* **Diffusion Transformers (DiT, Peebles & Xie, 2023):** Replaced the convolutional U-Net backbone completely with a pure **Transformer** (Part 9)—proving that scalable attention blocks could denoise images and video frames with predictable scaling laws.
+
+Zoom out at the close of Act IV, and deep learning had seemingly found its two universal engines: **Transformers** for sequence reasoning and **Diffusion** for continuous creation. Yet pushing both paradigms toward trillion-parameter scale and million-token contexts slammed straight into **two massive hardware taxes**:
+
+1. **The Dense Compute Tax:** In a standard Transformer, *every single parameter* activates for *every single token*—spending identical FLOPs predicting `"the"` as proving a theorem.
+2. **The Quadratic Attention Tax ($O(T^2)$):** As context windows stretch from 2,000 tokens to 200,000 tokens (or long high-definition video sequences), the $T \times T$ attention score matrix and KV-cache memory explode quadratically.
+
+In **Part 11**—our grand finale in **Act V: Breaking the Scaling Wall**—we build **Sparse Mixture-of-Experts (MoE)** and **Mamba / Selective State Space Models (SSMs, 2023–2024)** from scratch in NumPy, decoupling model capacity from active FLOPs with learned expert routers while reclaiming **$O(T)$ linear-time sequence scaling** through input-selective state spaces.
+
+---
+
+## 6. Try It Yourself
+
+Edit the code below and click **[run]** to execute real Python + NumPy right in your browser. Watch pure Gaussian static crystallize into all 6 clusters across `t = 40 -> 14 -> 5 -> 0` in **DDPM Denoising** (green = real 6-mode clusters, pink = reverse-denoised samples), compare **Linear vs. Cosine** schedules and race 40-step DDPM against 10-step deterministic **DDIM** in **Schedules & DDIM**, or verify our analytical backpropagation and forward variance conservation in **Grad Check**.
+
+export const ddpmModuleCode = `import numpy as np
+
+
+def sinusoidal_time_embedding(t: np.ndarray, dim: int = 16) -> np.ndarray:
+    half = dim // 2
+    freqs = np.exp(np.arange(half) * (-np.log(1000.0) / max(1, half - 1)))
+    angles = t[:, None] * freqs[None, :]
+    return np.concatenate([np.sin(angles), np.cos(angles)], axis=1)
+
+
+def silu(x: np.ndarray) -> np.ndarray:
+    s = 1.0 / (1.0 + np.exp(-np.clip(x, -40.0, 40.0)))
+    return x * s
+
+
+def silu_grad(x: np.ndarray, dout: np.ndarray) -> np.ndarray:
+    s = 1.0 / (1.0 + np.exp(-np.clip(x, -40.0, 40.0)))
+    return dout * (s * (1.0 + x * (1.0 - s)))
+
+
+def make_schedule(T: int = 40, kind: str = "linear") -> dict:
+    if kind == "linear":
+        betas = np.linspace(1e-3, 0.20, T)
+    else:
+        s = 0.008
+        t_grid = np.linspace(0.0, 0.92, T + 1)
+        f = np.cos(((t_grid + s) / (1.0 + s)) * np.pi * 0.5) ** 2
+        ab_all = f / f[0]
+        betas = np.clip(1.0 - ab_all[1:] / ab_all[:-1], 1e-4, 0.4)
+
+    alphas = 1.0 - betas
+    alpha_bar = np.cumprod(alphas)
+    alpha_bar_prev = np.concatenate([[1.0], alpha_bar[:-1]])
+    posterior_var = betas * (1.0 - alpha_bar_prev) / (1.0 - alpha_bar)
+    return {
+        "T": T,
+        "betas": betas,
+        "alphas": alphas,
+        "alpha_bar": alpha_bar,
+        "sqrt_alpha_bar": np.sqrt(alpha_bar),
+        "sqrt_one_minus_alpha_bar": np.sqrt(1.0 - alpha_bar),
+        "posterior_std": np.sqrt(np.maximum(posterior_var, 1e-20)),
+    }
+
+
+class TimeResBlock:
+    def __init__(self, dim: int, time_dim: int, rng):
+        s = np.sqrt(2.0 / dim) * 0.5
+        self.W1 = rng.normal(0.0, s, size=(dim, dim))
+        self.b1 = np.zeros(dim)
+        self.Wt = rng.normal(0.0, np.sqrt(1.0 / time_dim), size=(time_dim, dim))
+        self.W2 = rng.normal(0.0, s, size=(dim, dim))
+        self.b2 = np.zeros(dim)
+        self.cache = None
+
+    def forward(self, x: np.ndarray, t_emb: np.ndarray) -> np.ndarray:
+        z1 = x @ self.W1 + self.b1 + t_emb @ self.Wt
+        a1 = silu(z1)
+        out = x + (a1 @ self.W2 + self.b2)
+        self.cache = (x, t_emb, z1, a1)
+        return out
+
+    def backward(self, dout: np.ndarray) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        x, t_emb, z1, a1 = self.cache
+        dW2, db2 = a1.T @ dout, dout.sum(axis=0)
+        dz1 = silu_grad(z1, dout @ self.W2.T)
+        dW1, db1, dWt = x.T @ dz1, dz1.sum(axis=0), t_emb.T @ dz1
+        return dout + dz1 @ self.W1.T, {"W1": dW1, "b1": db1, "Wt": dWt, "W2": dW2, "b2": db2}
+
+
+class DenoiserNet:
+    def __init__(self, data_dim: int = 2, time_dim: int = 16, hidden: int = 64, seed: int = 42):
+        rng = np.random.default_rng(seed)
+        self.time_dim = time_dim
+        self.W_in = rng.normal(0.0, np.sqrt(2.0 / (data_dim + time_dim)), size=(data_dim + time_dim, hidden))
+        self.b_in = np.zeros(hidden)
+        self.blk1 = TimeResBlock(hidden, time_dim, rng)
+        self.blk2 = TimeResBlock(hidden, time_dim, rng)
+        self.W_out = rng.normal(0.0, 1.0 / np.sqrt(hidden), size=(hidden, data_dim))
+        self.b_out = np.zeros(data_dim)
+        self.cache = None
+        self._step, self._m, self._v = 0, {}, {}
+
+    def forward(self, x_t: np.ndarray, t: np.ndarray) -> np.ndarray:
+        t_emb = sinusoidal_time_embedding(t.astype(np.float64), self.time_dim)
+        inp = np.concatenate([x_t, t_emb], axis=1)
+        z0 = inp @ self.W_in + self.b_in
+        h0 = silu(z0)
+        h1 = self.blk1.forward(h0, t_emb)
+        h2 = self.blk2.forward(h1, t_emb)
+        self.cache = (inp, z0, h2)
+        return h2 @ self.W_out + self.b_out
+
+    def backward(self, dout: np.ndarray) -> tuple[np.ndarray, dict]:
+        inp, z0, h2 = self.cache
+        dW_out, db_out = h2.T @ dout, dout.sum(axis=0)
+        dh1, g2 = self.blk2.backward(dout @ self.W_out.T)
+        dh0, g1 = self.blk1.backward(dh1)
+        dz0 = silu_grad(z0, dh0)
+        dW_in, db_in = inp.T @ dz0, dz0.sum(axis=0)
+        dx_t = (dz0 @ self.W_in.T)[:, : dout.shape[1]]
+        return dx_t, {"W_in": dW_in, "b_in": db_in, "blk1": g1, "blk2": g2, "W_out": dW_out, "b_out": db_out}
+
+    def named_params(self, grads: dict):
+        yield "W_in", self.W_in, grads["W_in"]
+        yield "b_in", self.b_in, grads["b_in"]
+        yield "W_out", self.W_out, grads["W_out"]
+        yield "b_out", self.b_out, grads["b_out"]
+        for bname, blk in (("blk1", self.blk1), ("blk2", self.blk2)):
+            for k, g in grads[bname].items():
+                yield f"{bname}.{k}", getattr(blk, k), g
+
+    def step_adam(self, grads: dict, lr: float = 5e-3, b1: float = 0.9, b2: float = 0.999) -> None:
+        self._step += 1
+        for name, p, g in self.named_params(grads):
+            m = b1 * self._m.get(name, np.zeros_like(p)) + (1.0 - b1) * g
+            v = b2 * self._v.get(name, np.zeros_like(p)) + (1.0 - b2) * (g * g)
+            self._m[name], self._v[name] = m, v
+            p -= lr * (m / (1.0 - b1 ** self._step)) / (np.sqrt(v / (1.0 - b2 ** self._step)) + 1e-8)
+
+
+def sample_6_modes(n: int, rng, radius: float = 1.55, std: float = 0.08) -> np.ndarray:
+    angles = np.linspace(0.0, 2.0 * np.pi, 6, endpoint=False)
+    centers = np.column_stack([radius * np.cos(angles), radius * np.sin(angles)])
+    return centers[rng.integers(0, 6, size=n)] + rng.normal(0.0, std, size=(n, 2))
+
+
+def evaluate_modes(pts: np.ndarray, radius: float = 1.55) -> tuple[int, float, float]:
+    angles = np.linspace(0.0, 2.0 * np.pi, 6, endpoint=False)
+    centers = np.column_stack([radius * np.cos(angles), radius * np.sin(angles)])
+    dists = np.linalg.norm(pts[:, None, :] - centers[None, :, :], axis=2)
+    nearest_d, nearest_id = dists.min(axis=1), dists.argmin(axis=1)
+    on_mode = nearest_d < 0.35
+    counts = np.bincount(nearest_id[on_mode], minlength=6)
+    return int(np.sum(counts >= len(pts) // 18)), float(on_mode.mean() * 100.0), float(nearest_d.mean())
+
+
+def train_ddpm(sched: dict, steps: int = 1600, batch_size: int = 128, seed: int = 42, log_steps=()):
+    net = DenoiserNet(data_dim=2, time_dim=16, hidden=64, seed=seed)
+    rng = np.random.default_rng(7)
+    logs = {}
+    for step in range(1, steps + 1):
+        x0 = sample_6_modes(batch_size, rng)
+        t = rng.integers(0, sched["T"], size=batch_size)
+        eps = rng.normal(0.0, 1.0, size=x0.shape)
+        x_t = sched["sqrt_alpha_bar"][t, None] * x0 + sched["sqrt_one_minus_alpha_bar"][t, None] * eps
+        diff = net.forward(x_t, t) - eps
+        loss = float(np.mean(diff ** 2))
+        _, grads = net.backward((2.0 / diff.size) * diff)
+        lr = 6e-3 * (0.15 + 0.85 * 0.5 * (1.0 + np.cos(np.pi * step / steps)))
+        net.step_adam(grads, lr=lr)
+        if step in log_steps:
+            gen, _ = ddpm_sample(net, sched, 600, np.random.default_rng(0))
+            logs[step] = (loss, *evaluate_modes(gen))
+    return net, logs
+
+
+def ddpm_sample(net: DenoiserNet, sched: dict, n: int, rng, record_steps=()):
+    T = sched["T"]
+    x = rng.normal(0.0, 1.0, size=(n, 2))
+    snaps = {T: x.copy()} if T in record_steps else {}
+    for t in reversed(range(T)):
+        eps_hat = net.forward(x, np.full(n, t, dtype=int))
+        a_t, ab_t = sched["alphas"][t], sched["alpha_bar"][t]
+        mean = (1.0 / np.sqrt(a_t)) * (x - ((1.0 - a_t) / np.sqrt(1.0 - ab_t)) * eps_hat)
+        x = mean + sched["posterior_std"][t] * rng.normal(0.0, 1.0, size=x.shape) if t > 0 else mean
+        if t in record_steps:
+            snaps[t] = x.copy()
+    return x, snaps
+
+
+def ddim_sample(net: DenoiserNet, sched: dict, n: int, rng, num_steps: int = 10) -> np.ndarray:
+    ts = np.linspace(sched["T"] - 1, 0, num_steps, dtype=int)
+    x = rng.normal(0.0, 1.0, size=(n, 2))
+    for i, t in enumerate(ts):
+        eps_hat = net.forward(x, np.full(n, t, dtype=int))
+        ab_t = sched["alpha_bar"][t]
+        x0_hat = np.clip((x - np.sqrt(1.0 - ab_t) * eps_hat) / np.sqrt(ab_t), -3.0, 3.0)
+        if i == len(ts) - 1:
+            x = x0_hat
+        else:
+            ab_prev = sched["alpha_bar"][ts[i + 1]]
+            x = np.sqrt(ab_prev) * x0_hat + np.sqrt(1.0 - ab_prev) * eps_hat
+    return x
+
+
+def render_scatter(real_pts: np.ndarray, gen_pts: np.ndarray, size: int = 200, lim: float = 2.6) -> np.ndarray:
+    """Rasterize real 6-mode clusters (green) vs. denoised samples (pink) into an RGB image."""
+    img = np.full((size, size, 3), (30, 30, 46), dtype=np.uint8)
+    mid = size // 2
+    img[mid, :, :] = (58, 60, 82)
+    img[:, mid, :] = (58, 60, 82)
+
+    def draw(pts: np.ndarray, color: tuple[int, int, int]) -> None:
+        xs = np.round((pts[:, 0] + lim) / (2.0 * lim) * (size - 1)).astype(int)
+        ys = np.round((lim - pts[:, 1]) / (2.0 * lim) * (size - 1)).astype(int)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                px, py = xs + dx, ys + dy
+                m = (px >= 0) & (px < size) & (py >= 0) & (py < size)
+                img[py[m], px[m]] = color
+
+    draw(real_pts, (88, 130, 96))
+    draw(gen_pts, (243, 139, 168))
+    return img`;
+
+export const ddpmDenoisingMainCode = `import numpy as np
+from ddpm import ddpm_sample, make_schedule, render_scatter, sample_6_modes, train_ddpm
+
+sched = make_schedule(T=40, kind="linear")
+log_steps = (1, 400, 800, 1200, 1600)
+net, logs = train_ddpm(sched, steps=1600, log_steps=log_steps)
+
+print("Training DDPM (T=40) on 6-Mode Gaussian Ring (zero Discriminator, plain MSE loss):\\n")
+print(f"{'Step':>4} | {'MSE Loss':>8} | {'Modes':>5} | {'On-Mode':>7} | {'Mean Dist':>9}")
+print("-" * 45)
+for s in log_steps:
+    loss, cov, hit, dist = logs[s]
+    print(f"{s:>4} | {loss:>8.4f} | {cov:>3}/6 | {hit:>6.1f}% | {dist:>9.3f}")
+
+# Record the reverse denoising trajectory from pure static (t=40) down to clean clusters (t=0)
+real_ref = sample_6_modes(600, np.random.default_rng(99))
+_, snaps = ddpm_sample(net, sched, 600, np.random.default_rng(0), record_steps=(40, 14, 5, 0))
+
+for t_step, label in [
+    (40, "t = 40 (Pure Noise)"),
+    (14, "t = 14 (Coarse Ring)"),
+    (5,  "t = 5  (Forming Modes)"),
+    (0,  "t = 0  (Clean 6/6 Modes)"),
+]:
+    show_image(render_scatter(real_ref, snaps[t_step]), label)
+
+print("\\nWatch the four frames below: pure Gaussian static calmly condenses onto all 6 modes!")`;
+
+export const schedulesDdimMainCode = `import numpy as np
+from ddpm import (
+    ddim_sample,
+    ddpm_sample,
+    evaluate_modes,
+    make_schedule,
+    render_scatter,
+    sample_6_modes,
+    train_ddpm,
+)
+
+# Part 1: Compare Linear vs. Cosine cumulative signal retention alpha_bar_t
+lin = make_schedule(T=40, kind="linear")
+cos = make_schedule(T=40, kind="cosine")
+
+print("Part 1: Cumulative Signal Retention sqrt(alpha_bar_t) — Linear vs. Cosine Schedule:\\n")
+print(f"{'Step t':>6} | {'Linear sqrt(ab)':>15} | {'Cosine sqrt(ab)':>15} | {'Cosine Noise sqrt(1-ab)':>23}")
+print("-" * 68)
+for t in (0, 9, 19, 29, 39):
+    print(
+        f"{t + 1:>6} | {lin['sqrt_alpha_bar'][t]:>15.3f} | "
+        f"{cos['sqrt_alpha_bar'][t]:>15.3f} | {cos['sqrt_one_minus_alpha_bar'][t]:>23.3f}"
+    )
+
+# Part 2: Train once on Cosine schedule, then race 40-step DDPM vs. 10-step & 5-step DDIM
+net, _ = train_ddpm(cos, steps=1600)
+real_ref = sample_6_modes(600, np.random.default_rng(99))
+
+gen_ddpm, _ = ddpm_sample(net, cos, 600, np.random.default_rng(0))
+gen_ddim10 = ddim_sample(net, cos, 600, np.random.default_rng(0), num_steps=10)
+gen_ddim5 = ddim_sample(net, cos, 600, np.random.default_rng(0), num_steps=5)
+
+print("\\nPart 2: Same Trained Denoiser — Stochastic DDPM vs. Deterministic DDIM:\\n")
+print(f"{'Sampler':<26} | {'Steps':>5} | {'Modes':>5} | {'On-Mode':>7} | {'Mean Dist':>9}")
+print("-" * 63)
+for name, n_steps, pts in [
+    ("DDPM (stochastic)", 40, gen_ddpm),
+    ("DDIM (deterministic, 4x)", 10, gen_ddim10),
+    ("DDIM (deterministic, 8x)", 5, gen_ddim5),
+]:
+    cov, hit, dist = evaluate_modes(pts)
+    print(f"{name:<26} | {n_steps:>5} | {cov:>3}/6 | {hit:>6.1f}% | {dist:>9.3f}")
+
+show_image(render_scatter(real_ref, gen_ddpm), "DDPM (40 steps)")
+show_image(render_scatter(real_ref, gen_ddim10), "DDIM (10 steps, 4x)")
+show_image(render_scatter(real_ref, gen_ddim5), "DDIM (5 steps, 8x)")`;
+
+export const gradCheckMainCode = `import numpy as np
+from ddpm import DenoiserNet, make_schedule
+
+
+def numerical_grad(fn, arr: np.ndarray, eps: float = 1e-6) -> np.ndarray:
+    grad = np.zeros_like(arr)
+    for idx in np.ndindex(arr.shape):
+        orig = arr[idx]
+        arr[idx] = orig + eps
+        loss_plus = fn()
+        arr[idx] = orig - eps
+        loss_minus = fn()
+        arr[idx] = orig
+        grad[idx] = (loss_plus - loss_minus) / (2.0 * eps)
+    return grad
+
+
+# Part 1: Verify Variance-Preserving Closed-Form Forward Process
+sched = make_schedule(T=40, kind="linear")
+rng = np.random.default_rng(7)
+x0 = rng.normal(0.0, 1.0, size=(20000, 2))
+eps = rng.normal(0.0, 1.0, size=x0.shape)
+
+print("Part 1: Closed-Form Forward Process Variance Conservation (unit-variance x_0):\\n")
+for t in (0, 14, 29, 39):
+    xt = sched["sqrt_alpha_bar"][t] * x0 + sched["sqrt_one_minus_alpha_bar"][t] * eps
+    print(f"  t = {t + 1:>2} | alpha_bar = {sched['alpha_bar'][t]:.4f} | empirical Var(x_t) = {xt.var():.4f}")
+
+# Part 2: Finite-difference backprop check across every DenoiserNet parameter
+net = DenoiserNet(data_dim=2, time_dim=8, hidden=10, seed=3)
+x_chk = rng.normal(size=(4, 2))
+t_chk = np.array([0, 9, 21, 39])
+upstream = rng.normal(size=(4, 2))
+net.forward(x_chk, t_chk)
+dx_t, grads = net.backward(upstream)
+
+print("\\nPart 2: Finite-Difference Backprop Verification (Time-Conditioned Denoiser):\\n")
+checks = [("x_t", dx_t, x_chk), *((name, g, p) for name, p, g in net.named_params(grads))]
+max_err = 0.0
+for name, analytic, target in checks:
+    numeric = numerical_grad(lambda: np.sum(net.forward(x_chk, t_chk) * upstream), target)
+    err = float(np.max(np.abs(analytic - numeric)))
+    max_err = max(max_err, err)
+    expr = f"|d({name})_analytic - numeric|"
+    print(f"  max {expr:<34} = {err:.2e}")
+
+print(f"\\nOverall max error: {max_err:.2e}  ->  Status:", "PASS" if max_err < 1e-7 else "FAIL")`;
+
+<PythonRunner
+  title="ddpm"
+  entrypoint="main.py"
+  packages={["numpy"]}
+  files={[
+    { name: "main.py", code: ddpmDenoisingMainCode },
+    { name: "ddpm.py", code: ddpmModuleCode },
+  ]}
+  presets={[
+    { label: "DDPM Denoising", code: ddpmDenoisingMainCode },
+    { label: "Schedules & DDIM", code: schedulesDdimMainCode },
+    { label: "Grad Check", code: gradCheckMainCode },
+  ]}
+/>
