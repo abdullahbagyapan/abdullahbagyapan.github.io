@@ -1,0 +1,812 @@
+---
+title: "Sparse MoE & Mamba / SSMs (2023–2024): Breaking the Scaling Wall"
+description: "Part 11 (Series Finale) of the Deep Learning From Scratch series: how Sparse Mixture-of-Experts decoupled parameter capacity from active FLOPs and how Mamba's Selective State Space Models broke quadratic O(T²) attention back down to O(T)—building both Top-K MoE and Selective SSM with full backpropagation from scratch in NumPy."
+date: 2026-12-08
+tags: ["deep-learning", "machine-learning", "mixture-of-experts", "mamba", "state-space-models", "sequence-modeling"]
+---
+
+*Welcome to **Part 11—the final chapter** of our **Deep Learning From Scratch** series. Across ten posts, we climbed seventy years of neural architecture design from scratch in NumPy—from Rosenblatt's single linear neuron in 1958 all the way to Transformers (Part 9) and Diffusion Models (Part 10). Yet by 2023, scaling frontier Transformers ran headlong into two brutal hardware ceilings: **dense per-token FLOPs** and **quadratic $O(T^2)$ attention**. Today we enter **Act V—Breaking the Scaling Wall**—and build the two breakthroughs of 2023–2024 that cracked both ceilings: **Sparse Mixture-of-Experts (MoE)** and **Mamba / Selective State Space Models (SSMs)**.*
+
+---
+
+By 2023, the Transformer (Part 9) had become deep learning's undisputed universal engine—powering frontier language models, multimodal assistants, and even Diffusion Transformers (Part 10). Yet every time labs scaled dense Transformers larger and stretched context windows longer, two structural taxes grew impossible to ignore:
+
+1. **The Dense Compute Tax (Width Wall):** Inside a standard Transformer block, the position-wise Feed-Forward Network (`FFN`) accounts for roughly **two-thirds of all parameters and FLOPs**. Because the network is dense, *every single parameter fires on every single token*—burning the exact same compute to predict a routine `"the"` as to recall an obscure chemistry formula or debug recursive code.
+2. **The Quadratic Attention & KV-Cache Tax (Length Wall):** Self-attention compares every query against every key ($O(T^2 \cdot d)$ compute), and during autoregressive generation every previous token's Key and Value tensors must stay pinned in GPU VRAM. Stretch context from $4{,}096$ tokens to $1{,}000{,}000$ tokens, and the **KV-cache** explodes until memory bandwidth—not arithmetic—strangles inference speed.
+
+In 2023–2024, two architectural paradigms broke both walls from opposite directions: **Sparse Mixture-of-Experts (MoE)** shattered the link between *total knowledge capacity* and *per-token FLOPs*, while **Mamba / Selective State Space Models (SSMs)** returned to the spirit of recurrence—upgraded with input-dependent selection and hardware-aware parallel scans—to reclaim **$O(T)$ linear scaling** and **$O(1)$ constant inference memory**.
+
+---
+
+## 1. Sparse Mixture-of-Experts (MoE): Conditional Compute at Scale
+
+The core idea behind Mixture-of-Experts goes back to Robert Jacobs, Michael Jordan, Steven Nowlan, and Geoffrey Hinton (1991), was scaled to sparse gating by Noam Shazeer et al. (2017) and **Switch Transformer** (William Fedus et al., 2021), and entered the open-weights mainstream in December 2023–2024 through **Mixtral 8×7B** and **DeepSeekMoE / DeepSeek-V2**.
+
+Instead of sending every token through one giant monolithic FFN, a **Sparse MoE layer** replaces the FFN with **$E$ smaller specialist expert MLPs** $\{E_1, \dots, E_E\}$ guarded by a tiny linear **Router** $W_g \in \mathbb{R}^{d \times E}$. For each incoming token $x_t$, the router scores all $E$ experts, picks only the **Top-$K$** (typically $K = 1$ or $K = 2$ out of $E = 8$ or $64$), and leaves every other expert completely idle—spending **zero FLOPs** on them!
+
+![Comparison of a monolithic Dense Transformer FFN (100% active parameters) versus a Sparse Top-2 of 8 Mixture-of-Experts layer showing router gating, idle experts, weighted combine, and auxiliary load-balancing loss](../../assets/blog/sparse_moe_routing.svg)
+
+Mathematically, given token vector $x \in \mathbb{R}^{d}$, router probabilities $p(x)$ select the top-$K$ index set $\mathcal{T}_k(x)$ and renormalize only the active gates:
+
+$$
+p(x) = \operatorname{softmax}(x W_g + b_g), \qquad \tilde{g}_i(x) = \frac{p_i(x)}{\sum_{j \in \mathcal{T}_k(x)} p_j(x)} \quad \text{for } i \in \mathcal{T}_k(x)
+$$
+
+$$
+y = \sum_{i \in \mathcal{T}_k(x)} \tilde{g}_i(x)\, E_i(x)
+$$
+
+Look at what that achieves: Mixtral 8×7B stores **46.7 billion total parameters** of specialized knowledge across eight expert sets, yet activates only **12.9 billion parameters** ($K = 2$ experts) per token—delivering 70B-class quality at 13B-class inference latency!
+
+### Router Collapse—and the Switch Load-Balancing Loss
+
+If you train that Top-$K$ router naively with cross-entropy or MSE alone, it almost always fails in a dramatic self-reinforcing loop called **router collapse**:
+
+1. At step 1, random initialization gives Expert 0 slightly higher router logits than Expert 7.
+2. Expert 0 receives more tokens, gets more gradient updates, and improves faster than Expert 7.
+3. Because Expert 0 now produces lower loss, the router sends it *even more* tokens—until 1 or 2 experts monopolize the batch while the remaining experts starve with `0%` load and dead weights!
+
+To force healthy specialization across all $E$ experts, Switch Transformer introduced a clean **auxiliary load-balancing loss**. Across a batch of $N$ tokens, let $f_i$ be the empirical fraction of Top-$K$ dispatches sent to expert $i$, and let $P_i = \frac{1}{N} \sum_{n=1}^{N} p_i(x_n)$ be the mean router probability assigned to expert $i$:
+
+$$
+\mathcal{L}_{\text{aux}} = \alpha \cdot E \sum_{i = 1}^{E} f_i \, P_i
+$$
+
+By Cauchy–Schwarz, the sum $\sum_{i=1}^E f_i P_i$ achieves its unique minimum ($\frac{1}{E}$, making $E \sum f_i P_i = 1.0$) **if and only if every expert receives an equal $1/E$ share of tokens**. Even though the hard counts $f_i$ are discrete, gradients flow cleanly through $P_i$: overloaded experts (large $f_i$) automatically receive a downward push on their router probabilities, waking up idle experts until the full capacity of the model comes alive.
+
+---
+
+## 2. Mamba & Selective State Space Models (SSMs, 2023–2024)
+
+While Sparse MoE slashed per-token width compute, the Transformer's **$O(T^2)$ sequence length wall** remained untouched. To crack sequence length, researchers looked back to a classic mathematical tool from 1960s control theory: **State Space Models (SSMs)**.
+
+A continuous-time linear state space model maps an input signal $x(t)$ through a latent state $h(t) \in \mathbb{R}^{N}$ to an output $y(t)$ via a linear differential equation:
+
+$$
+h'(t) = A h(t) + B x(t), \qquad y(t) = C h(t)
+$$
+
+Discretizing with step size $\Delta > 0$ using **Zero-Order Hold (ZOH)** turns that differential equation into a discrete recurrence over tokens $t = 1 \dots T$:
+
+$$
+h_t = \bar{A} h_{t-1} + \bar{B} x_t, \qquad y_t = C h_t
+$$
+
+$$
+\bar{A} = \exp(\Delta A), \qquad \bar{B} = (\Delta A)^{-1}\!\big(\exp(\Delta A) - I\big)\Delta B \approx \Delta B
+$$
+
+Earlier structured SSMs like **S4** (Albert Gu, Karan Goel, and Christopher Ré, 2021) kept $(\Delta, A, B, C)$ **Linear Time-Invariant (LTI)**—identical constants across every token. That let S4 unroll the recurrence into a single fast FFT global convolution over long waveforms, yet exposed a fatal flaw on language and reasoning: **an LTI filter cannot filter by content.** Because its decay $\bar{A}$ and write matrix $\bar{B}$ never inspect the token $x_t$, an LTI model cannot decide *"memorize this secret token, ignore the next 20 lines of noisy filler, then recall the secret."*
+
+### Mamba's Breakthrough (S6): Input-Dependent Selection
+
+In December 2023, **Albert Gu and Tri Dao** introduced **Mamba (S6)**—keeping the state transition strictly diagonal and linear in $h_{t-1}$, while making the step size $\Delta_t$, write gate $B_t$, and read gate $C_t$ **direct functions of the current input token $x_t$**:
+
+$$
+\Delta_t = \operatorname{softplus}(x_t W_\Delta + b_\Delta), \qquad B_t = x_t W_B + b_B, \qquad C_t = x_t W_C + b_C
+$$
+
+$$
+h_t = \exp(\Delta_t A) \odot h_{t-1} + (\Delta_t B_t) \odot u_t, \qquad y_t = \sum_{n = 1}^{N} C_{t, n}\, h_{t, n} + D \odot u_t
+$$
+
+where the state matrix $A = -\exp(A_{\log}) < 0$ is parameterized as strictly negative along its diagonal so every decay factor $\bar{A}_t = \exp(\Delta_t A)$ stays safely inside **$(0, 1)$**—never exploding across million-token sequences!
+
+![Mamba Selective State Space Model (S6, 2023) showing input-dependent projections Delta_t, B_t, C_t, ZOH discretization A_bar = exp(Delta_t A), and the O(T) linear diagonal state highway](../../assets/blog/mamba_selective_ssm.svg)
+
+### The Full-Circle Unification With LSTMs & GRUs (Parts 5 & 8)
+
+Stare at $\bar{A}_t = \exp(\Delta_t A) \in (0, 1)$ and watch seventy years of deep learning snap into a single closed loop:
+
+* **When $\Delta_t \to 0$:** $\bar{A}_t \to 1$ and $\bar{B}_t \to 0 \implies h_t \approx h_{t-1}$. The model **ignores noisy distractor tokens** and carries existing memory straight forward without decay!
+* **When $\Delta_t$ is large:** $\bar{A}_t \to 0$ and $\bar{B}_t$ opens wide. The model **forgets stale state and writes the important new token $u_t$ directly into memory!**
+
+In other words, Mamba's learned continuous step size $\Delta_t$ is a **clean continuous-time generalization of the GRU update gate ($z_t$) and LSTM forget/input gates ($f_t, i_t$)** we built in Parts 5 and 8! Yet unlike nonlinear RNNs (whose `tanh(h_{t-1} W_hh)` forced serial execution), Mamba's state update $h_t = \bar{A}_t h_{t-1} + v_t$ is **strictly linear and associative in $h_{t-1}$**. Using a **hardware-aware parallel prefix scan** fused inside fast GPU SRAM (Tri Dao's FlashAttention philosophy applied to recurrences), Mamba trains in **$O(T)$ linear time** across the sequence—and generates autoregressively in **$O(1)$ constant memory per step** with zero KV-cache!
+
+---
+
+## 3. Dense Transformer vs. Sparse MoE vs. Mamba—and the Hybrid Frontier
+
+No single architectural primitive wins every trade-off. Compare all four sequence/compute families side by side:
+
+| Architecture | Training<br />Complexity | Inference<br />State Memory | Active Params<br />per Token | Exact Long-Range<br />Recall |
+| :--- | :---: | :---: | :---: | :---: |
+| **RNN / LSTM / GRU**<br />(1986–2014) | $O(T \cdot d^2)$<br />(sequential) | $O(1)$<br />(fixed $h_t$) | $100\%$ | Limited<br />(fixed state) |
+| **Dense Transformer**<br />(2017) | $O(T^2 \cdot d)$<br />(parallel) | $O(T)$<br />(growing KV-cache) | $100\%$ | Lossless<br />($O(1)$ lookup) |
+| **Sparse MoE Transformer**<br />(2021–2024) | $O(T^2 \cdot d)$<br />(sparse FFN) | $O(T)$<br />(growing KV-cache) | $\frac{K}{E}$ of FFN<br />(e.g. $12\text{–}25\%$) | Lossless<br />($O(1)$ lookup) |
+| **Mamba / Selective SSM**<br />(2023–2024) | $O(T \cdot d \cdot N)$<br />(parallel scan) | $O(1)$<br />(fixed state $h_t$) | $100\%$ | High selective;<br />compressed state |
+
+Notice the complementary symmetry hiding in that last column. Pure Mamba runs at breathtaking **$O(T)$ linear speed** with **$O(1)$ inference memory**, yet squeezing an entire 100,000-word book into a finite state vector $h_t$ still faces a fundamental compression limit on arbitrary verbatim needle-in-a-haystack copying. Conversely, full Attention gives lossless exact retrieval at $O(T^2)$ cost.
+
+That realization sparked the **2024–2025 Hybrid Frontier** (such as **Jamba**, **Mamba-2**, and **Sparse MoE + Attention/Linear hybrids**): interleave mostly fast **Selective SSM** layers with periodic **Self-Attention** layers for crisp exact recall, and swap monolithic dense FFNs for **Sparse Top-$K$ MoE** layers to multiply world knowledge without multiplying FLOPs.
+
+---
+
+## 4. Coding Sparse Top-K MoE & Mamba Selective SSM From Scratch in NumPy
+
+Let's implement **both** architectures with **exact analytical backpropagation** in pure NumPy and run two landmark diagnostic tests:
+
+1. **Sparse Top-2 of 8 MoE (`75%` fewer active expert FLOPs):** Train on a 4-regime piecewise regression task starting from a realistic slightly skewed router. Without load balancing (`aux_weight = 0.00`), half the experts die (`4/8` active); turning on the Switch auxiliary loss (`aux_weight = 0.25`) wakes up all `8/8` experts, balances every expert right around the ideal `12.5%` share, and slashes MSE by **4.6×**!
+2. **Gu & Dao's Selective Copying Benchmark (`T = 24`):** Hide a target signal $v \in \{-1, +1\}$ marked by a `SAVE` flag at a random early position buried under random Gaussian distractors, and test exact recall at the final step $t = 23$. Watch **Fixed LTI SSM (S4-style)** stall near random chance while **Mamba Selective SSM (S6)** learns a **115× write-gate selection spike** on the `SAVE` token and locks onto **100.0% recall**!
+
+```python
+import numpy as np
+
+
+def softmax(x: np.ndarray, axis: int = -1) -> np.ndarray:
+    s = x - np.max(x, axis=axis, keepdims=True)
+    e = np.exp(s)
+    return e / np.sum(e, axis=axis, keepdims=True)
+
+
+def softplus(x: np.ndarray) -> np.ndarray:
+    return np.maximum(x, 0.0) + np.log1p(np.exp(-np.abs(x)))
+
+
+def sigmoid(x: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-np.clip(x, -40.0, 40.0)))
+
+
+class SparseMoE:
+    """Top-K Sparsely-Gated Mixture of Experts with Switch load-balancing loss."""
+
+    def __init__(self, in_dim: int, hidden_dim: int, out_dim: int, num_experts: int = 8, top_k: int = 2, seed: int = 42):
+        rng = np.random.default_rng(seed)
+        self.E, self.K = num_experts, top_k
+        self.W_gate = rng.normal(0.0, 0.2, size=(in_dim, num_experts))
+        self.b_gate = np.zeros(num_experts)
+        self.W1 = rng.normal(0.0, np.sqrt(2.0 / in_dim), size=(num_experts, in_dim, hidden_dim))
+        self.b1 = np.zeros((num_experts, hidden_dim))
+        self.W2 = rng.normal(0.0, np.sqrt(1.0 / hidden_dim), size=(num_experts, hidden_dim, out_dim))
+        self.b2 = np.zeros((num_experts, out_dim))
+        self.cache, self.last_load = None, None
+        self._step, self._m, self._v = 0, {}, {}
+
+    def forward(self, x: np.ndarray) -> tuple[np.ndarray, float]:
+        N = x.shape[0]
+        probs = softmax(x @ self.W_gate + self.b_gate, axis=-1)  # (N, E)
+        top_idx = np.argpartition(-probs, self.K - 1, axis=1)[:, : self.K]
+        raw_g = np.take_along_axis(probs, top_idx, axis=1)
+        g_sum = np.sum(raw_g, axis=1, keepdims=True) + 1e-12
+        gates = raw_g / g_sum
+
+        # Switch load-balancing loss: E * sum_i (f_i * P_i)
+        f = np.bincount(top_idx.ravel(), minlength=self.E) / (N * self.K)
+        aux_loss = float(self.E * np.sum(f * probs.mean(axis=0)))
+        self.last_load = f
+
+        # Sparse dispatch: evaluate ONLY the K chosen experts per token
+        out = np.zeros((N, self.W2.shape[-1]))
+        expert_cache = {}
+        for e in range(self.E):
+            tok_ids, slot_ids = np.where(top_idx == e)
+            if tok_ids.size == 0:
+                continue
+            xe = x[tok_ids]
+            z1 = xe @ self.W1[e] + self.b1[e]
+            h1 = np.maximum(0.0, z1)
+            ye = h1 @ self.W2[e] + self.b2[e]
+            ge = gates[tok_ids, slot_ids][:, None]
+            np.add.at(out, tok_ids, ge * ye)
+            expert_cache[e] = (tok_ids, slot_ids, xe, z1, h1, ye, ge)
+
+        self.cache = (x, probs, top_idx, g_sum, gates, f, expert_cache)
+        return out, aux_loss
+
+    def backward(self, dout: np.ndarray, aux_weight: float = 0.25) -> tuple[np.ndarray, dict]:
+        x, probs, top_idx, g_sum, gates, f, expert_cache = self.cache
+        N = x.shape[0]
+        dx = np.zeros_like(x)
+        dW1, db1 = np.zeros_like(self.W1), np.zeros_like(self.b1)
+        dW2, db2 = np.zeros_like(self.W2), np.zeros_like(self.b2)
+        dgates = np.zeros_like(gates)
+
+        for e, (tok_ids, slot_ids, xe, z1, h1, ye, ge) in expert_cache.items():
+            dy_tok = dout[tok_ids]
+            dgates[tok_ids, slot_ids] = np.sum(dy_tok * ye, axis=1)
+            dye = dy_tok * ge
+            dW2[e], db2[e] = h1.T @ dye, dye.sum(axis=0)
+            dz1 = (dye @ self.W2[e].T) * (z1 > 0.0)
+            dW1[e], db1[e] = xe.T @ dz1, dz1.sum(axis=0)
+            np.add.at(dx, tok_ids, dz1 @ self.W1[e].T)
+
+        draw_g = (dgates - np.sum(dgates * gates, axis=1, keepdims=True)) / g_sum
+        dprobs = np.zeros_like(probs)
+        np.put_along_axis(dprobs, top_idx, draw_g, axis=1)
+        if aux_weight > 0.0:
+            dprobs += (aux_weight * self.E / N) * f[None, :]
+
+        dlogits = probs * (dprobs - np.sum(dprobs * probs, axis=1, keepdims=True))
+        grads = {
+            "W_gate": x.T @ dlogits, "b_gate": dlogits.sum(axis=0),
+            "W1": dW1, "b1": db1, "W2": dW2, "b2": db2,
+        }
+        return dx + dlogits @ self.W_gate.T, grads
+
+    def step_adam(self, grads: dict, lr: float = 0.025, b1: float = 0.9, b2: float = 0.999) -> None:
+        self._step += 1
+        for k, g in grads.items():
+            p = getattr(self, k)
+            m = b1 * self._m.get(k, np.zeros_like(p)) + (1.0 - b1) * g
+            v = b2 * self._v.get(k, np.zeros_like(p)) + (1.0 - b2) * (g * g)
+            self._m[k], self._v[k] = m, v
+            p -= lr * (m / (1.0 - b1 ** self._step)) / (np.sqrt(v / (1.0 - b2 ** self._step)) + 1e-8)
+
+
+class SelectiveSSM:
+    """Mamba-style Selective SSM (S6) vs. Fixed LTI SSM (S4-style) with exact BPTT."""
+
+    def __init__(self, d_model: int, d_state: int = 6, out_dim: int = 1, selective: bool = True, seed: int = 7):
+        rng = np.random.default_rng(seed)
+        self.D, self.N, self.selective = d_model, d_state, selective
+        self.A_log = np.log(np.linspace(0.5, 2.0, d_state))
+        self.D_skip = np.zeros(d_model)
+        s = 1.0 / np.sqrt(d_model)
+        self.W_in, self.b_in = rng.normal(0.0, s, size=(d_model, d_model)), np.zeros(d_model)
+        self.W_dt, self.b_dt = rng.normal(0.0, s, size=(d_model, d_model)), np.full(d_model, -3.0)
+        self.W_B, self.b_B = rng.normal(0.0, s, size=(d_model, d_state)), rng.normal(0.0, 0.3, size=d_state)
+        self.W_C, self.b_C = rng.normal(0.0, s, size=(d_model, d_state)), rng.normal(0.0, 0.3, size=d_state)
+        self.W_out, self.b_out = rng.normal(0.0, s, size=(d_model, out_dim)), np.zeros(out_dim)
+        self.cache = None
+        self._step, self._m, self._v = 0, {}, {}
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        B_sz, T, D = X.shape
+        A = -np.exp(self.A_log)  # Strictly negative diagonal -> A_bar in (0, 1)
+        u = X @ self.W_in + self.b_in
+        if self.selective:
+            dt_pre = X @ self.W_dt + self.b_dt
+            B_proj = X @ self.W_B + self.b_B
+            C_proj = X @ self.W_C + self.b_C
+        else:
+            dt_pre = np.broadcast_to(self.b_dt, (B_sz, T, D)).copy()
+            B_proj = np.broadcast_to(self.b_B, (B_sz, T, self.N)).copy()
+            C_proj = np.broadcast_to(self.b_C, (B_sz, T, self.N)).copy()
+
+        dt = softplus(dt_pre)
+        A_bar = np.exp(dt[..., None] * A[None, None, None, :])
+        B_bar = dt[..., None] * B_proj[:, :, None, :]
+
+        h = np.zeros((B_sz, D, self.N))
+        hs = np.zeros((B_sz, T + 1, D, self.N))
+        y_ssm = np.zeros((B_sz, T, D))
+        for t in range(T):
+            h = A_bar[:, t] * h + B_bar[:, t] * u[:, t, :, None]
+            hs[:, t + 1] = h
+            y_ssm[:, t] = np.sum(h * C_proj[:, t, None, :], axis=-1) + u[:, t] * self.D_skip
+
+        self.cache = (X, A, u, dt_pre, dt, B_proj, C_proj, A_bar, B_bar, hs, y_ssm)
+        return y_ssm @ self.W_out + self.b_out
+
+    def backward(self, dout: np.ndarray) -> tuple[np.ndarray, dict]:
+        X, A, u, dt_pre, dt, B_proj, C_proj, A_bar, B_bar, hs, y_ssm = self.cache
+        B_sz, T, D = X.shape
+        dW_out, db_out = np.einsum("btd,bto->do", y_ssm, dout), dout.sum(axis=(0, 1))
+        dy = dout @ self.W_out.T
+        dD_skip, du = np.sum(dy * u, axis=(0, 1)), dy * self.D_skip[None, None, :]
+        dC_proj, dA_bar, dB_bar = np.zeros_like(C_proj), np.zeros_like(A_bar), np.zeros_like(B_bar)
+
+        dh_next = np.zeros((B_sz, D, self.N))
+        for t in reversed(range(T)):
+            dC_proj[:, t] = np.sum(dy[:, t, :, None] * hs[:, t + 1], axis=1)
+            dh = dy[:, t, :, None] * C_proj[:, t, None, :] + dh_next
+            dA_bar[:, t] = dh * hs[:, t]
+            dB_bar[:, t] = dh * u[:, t, :, None]
+            du[:, t] += np.sum(dh * B_bar[:, t], axis=-1)
+            dh_next = dh * A_bar[:, t]
+
+        dA_term = dA_bar * A_bar
+        dA_log = np.sum(dA_term * dt[..., None] * A[None, None, None, :], axis=(0, 1, 2))
+        ddt = np.sum(dA_term * A[None, None, None, :] + dB_bar * B_proj[:, :, None, :], axis=-1)
+        dB_proj = np.sum(dB_bar * dt[..., None], axis=2)
+        ddt_pre = ddt * sigmoid(dt_pre)
+
+        dW_in, db_in = np.einsum("btd,bte->de", X, du), du.sum(axis=(0, 1))
+        dX = du @ self.W_in.T
+        db_dt, db_B, db_C = ddt_pre.sum(axis=(0, 1)), dB_proj.sum(axis=(0, 1)), dC_proj.sum(axis=(0, 1))
+        if self.selective:
+            dW_dt = np.einsum("btd,bte->de", X, ddt_pre)
+            dW_B = np.einsum("btd,btn->dn", X, dB_proj)
+            dW_C = np.einsum("btd,btn->dn", X, dC_proj)
+            dX += ddt_pre @ self.W_dt.T + dB_proj @ self.W_B.T + dC_proj @ self.W_C.T
+        else:
+            dW_dt, dW_B, dW_C = np.zeros_like(self.W_dt), np.zeros_like(self.W_B), np.zeros_like(self.W_C)
+
+        grads = {
+            "A_log": dA_log, "D_skip": dD_skip, "W_in": dW_in, "b_in": db_in,
+            "W_dt": dW_dt, "b_dt": db_dt, "W_B": dW_B, "b_B": db_B,
+            "W_C": dW_C, "b_C": db_C, "W_out": dW_out, "b_out": db_out,
+        }
+        return dX, grads
+
+    def step_adam(self, grads: dict, lr: float = 0.03, b1: float = 0.9, b2: float = 0.999) -> None:
+        self._step += 1
+        for k, g in grads.items():
+            p = getattr(self, k)
+            m = b1 * self._m.get(k, np.zeros_like(p)) + (1.0 - b1) * g
+            v = b2 * self._v.get(k, np.zeros_like(p)) + (1.0 - b2) * (g * g)
+            self._m[k], self._v[k] = m, v
+            p -= lr * (m / (1.0 - b1 ** self._step)) / (np.sqrt(v / (1.0 - b2 ** self._step)) + 1e-8)
+
+
+if __name__ == "__main__":
+    # 1. Sparse Top-2/8 MoE: Router Collapse vs. Load-Balanced Routing (75% FLOPs saved)
+    rng_d = np.random.default_rng(42)
+    regimes = rng_d.integers(0, 4, size=640)
+    centers = np.array([[2, 2, 0, 0], [-2, 2, 0, 0], [-2, -2, 0, 0], [2, -2, 0, 0]], dtype=float)
+    X_m = centers[regimes] + rng_d.normal(0.0, 0.55, size=(640, 4))
+    W_true = rng_d.normal(0.0, 1.0, size=(4, 4, 2))
+    Y_m = np.einsum("ni,nij->nj", X_m, W_true[regimes])
+
+    for label, aux_w in [("MoE (no balance, aux=0.00)", 0.0), ("MoE (balanced,   aux=0.25)", 0.25)]:
+        moe = SparseMoE(in_dim=4, hidden_dim=16, out_dim=2, num_experts=8, top_k=2, seed=11)
+        moe.b_gate[:2] = [2.2, 2.0]  # Initial skew triggers collapse without aux loss
+        for _ in range(300):
+            pred, _ = moe.forward(X_m)
+            diff = pred - Y_m
+            mse = float(np.mean(diff ** 2))
+            _, g = moe.backward((2.0 / diff.size) * diff, aux_weight=aux_w)
+            moe.step_adam(g, lr=0.025)
+        active = int(np.sum(moe.last_load > 0.02))
+        print(f"{label} -> MSE: {mse:.4f} | active: {active}/8 | max load: {moe.last_load.max()*100:4.1f}%")
+
+    # 2. Mamba Selective Copying (T=24): Input-Selective S6 vs. Fixed LTI SSM
+    def copy_batch(B: int, T: int, rng):
+        X = np.zeros((B, T, 3))
+        X[:, :, 0] = rng.normal(0.0, 0.8, size=(B, T))
+        t_mark = rng.integers(0, T - 6, size=B)
+        vals = rng.choice([-1.0, 1.0], size=B)
+        X[np.arange(B), t_mark, 0], X[np.arange(B), t_mark, 1], X[:, -1, 2] = vals, 1.0, 1.0
+        return X, vals, t_mark
+
+    X_te, y_te, tm_te = copy_batch(256, 24, np.random.default_rng(99))
+    for label, is_sel in [("Fixed LTI SSM (S4-style)", False), ("Mamba Selective SSM (S6)", True)]:
+        ssm = SelectiveSSM(d_model=3, d_state=6, out_dim=1, selective=is_sel, seed=7)
+        b_rng = np.random.default_rng(11)
+        for _ in range(260):
+            xb, yb, _ = copy_batch(64, 24, b_rng)
+            preds = ssm.forward(xb)
+            dout = np.zeros_like(preds)
+            dout[:, -1, 0] = (2.0 / len(yb)) * (preds[:, -1, 0] - yb)
+            _, g = ssm.backward(dout)
+            ssm.step_adam(g, lr=0.03)
+        out = ssm.forward(X_te)[:, -1, 0]
+        _, _, u, _, _, _, _, _, B_bar, _, _ = ssm.cache
+        inj = np.linalg.norm(B_bar * u[..., None], axis=(2, 3))
+        mask = np.ones((len(tm_te), 24), dtype=bool)
+        mask[np.arange(len(tm_te)), tm_te], mask[:, -1] = False, False
+        ratio = float(np.mean(inj[np.arange(len(tm_te)), tm_te]) / (np.mean(inj[mask]) + 1e-12))
+        print(f"{label} -> test MSE: {np.mean((out - y_te)**2):.5f} | recall acc: {np.mean(np.sign(out) == y_te)*100:5.1f}% | SAVE/noise gate: {ratio:4.1f}x")
+```
+
+Run that script and watch both scaling breakthroughs unfold side by side in roughly a second:
+
+```text
+MoE (no balance, aux=0.00) -> MSE: 0.0101 | active: 4/8 | max load: 38.0%
+MoE (balanced,   aux=0.25) -> MSE: 0.0022 | active: 8/8 | max load: 14.6%
+Fixed LTI SSM (S4-style) -> test MSE: 0.91255 | recall acc:  63.3% | SAVE/noise gate:  1.7x
+Mamba Selective SSM (S6) -> test MSE: 0.00038 | recall acc: 100.0% | SAVE/noise gate: 115.7x
+```
+
+Pause on those two pairs of numbers—they capture the entire spirit of modern architecture design:
+
+* **Conditional sparsity needs explicit load balance:** In `SparseMoE`, each token runs only 2 of 8 experts (`75%` compute saved). Without `aux_weight`, 4 experts sit dead (`0%` load) and MSE stalls at `0.0101`; adding a single differentiable line (`dprobs += (aux_weight * E / N) * f`) activates all `8/8` experts near `12.5%` load and cuts error by **4.6×** down to `0.0022`.
+* **Selection turns a linear recurrence into content-aware memory:** In `SelectiveSSM`, making $(\Delta_t, B_t, C_t)$ input-dependent jumps `SAVE/noise` write selectivity from `1.7×` to **`115.7×`**—ignoring every noisy distractor while hitting **`100.0%` exact recall** across 256 unseen sequences!
+
+---
+
+## 5. Closing the 70-Year Loop: What We Built From Scratch
+
+Zoom out one final time across all eleven parts of our **Deep Learning From Scratch** series—from Frank Rosenblatt's room-sized wires in 1958 to sparse routers and selective state spaces in 2024—and the apparent mystery of modern AI dissolves into one continuous chain of remarkably clean engineering ideas:
+
+1. **Parts 2–3 (1958–1986):** The **Perceptron** learned linear boundaries from data; **MLPs + Backpropagation** bent space using hidden layers and the calculus chain rule.
+2. **Parts 4–5 (1989–1999):** **LeNet-5 (CNNs)** unlocked 2D space via local shared kernels; **RNNs & LSTMs** unlocked time via gated additive memory tracks.
+3. **Parts 6–8 (2012–2015):** **AlexNet** ignited GPU-scale vision with ReLU and Dropout; **GANs** turned neural networks into creators through adversarial games; **GRUs & ResNets** proved that unimpeded **additive gradient highways** ($x + \mathcal{F}(x)$) let depth scale past 150 layers.
+4. **Parts 9–10 (2017–2020):** **The Transformer** tore out sequential loops to unleash parallel **Self-Attention** across global context; **Diffusion Models (DDPM)** traded GANs' adversarial knife-edge for stable iterative denoising out of pure static.
+5. **Part 11 (2023–2024):** **Sparse MoE** decoupled parameter knowledge from active FLOPs, while **Mamba / Selective SSMs** brought the LSTM/GRU gating intuition full circle inside an **$O(T)$ linear state-space highway**—paving the way for today's hybrid frontier models.
+
+Every single milestone in this series ran on nothing more than **NumPy arrays, matrix multiplications, and exact analytical gradients** right in your browser. Modern frontier models wrap these exact primitives in trillions of parameters, distributed GPU clusters, and custom CUDA kernels—yet under the hood, the mathematics you just built from scratch is the very same heartbeat powering AI today.
+
+Thank you for following the entire **Deep Learning From Scratch** journey from Part 1 to Part 11. Now fire up the final playground below and experiment with Sparse MoE and Mamba yourself!
+
+---
+
+## 6. Try It Yourself
+
+Edit the code below and click **[run]** to execute real Python + NumPy right in your browser. Watch Switch load balancing rescue 4 collapsed experts in **Sparse MoE Routing** (with visual load bar charts), inspect Mamba's **115× write-gate selection spike** and $O(T)$ vs. $O(T^2)$ scaling table in **Mamba vs LTI SSM**, or verify every single parameter's analytical gradient across **both** `SparseMoE` and `SelectiveSSM` to $< 10^{-9}$ in **Grad Check**.
+
+export const moeMambaModuleCode = `import numpy as np
+
+
+def softmax(x: np.ndarray, axis: int = -1) -> np.ndarray:
+    s = x - np.max(x, axis=axis, keepdims=True)
+    e = np.exp(s)
+    return e / np.sum(e, axis=axis, keepdims=True)
+
+
+def softplus(x: np.ndarray) -> np.ndarray:
+    return np.maximum(x, 0.0) + np.log1p(np.exp(-np.abs(x)))
+
+
+def sigmoid(x: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-np.clip(x, -40.0, 40.0)))
+
+
+class SparseMoE:
+    def __init__(self, in_dim: int, hidden_dim: int, out_dim: int, num_experts: int = 8, top_k: int = 2, seed: int = 42):
+        rng = np.random.default_rng(seed)
+        self.E, self.K = num_experts, top_k
+        self.W_gate = rng.normal(0.0, 0.2, size=(in_dim, num_experts))
+        self.b_gate = np.zeros(num_experts)
+        self.W1 = rng.normal(0.0, np.sqrt(2.0 / in_dim), size=(num_experts, in_dim, hidden_dim))
+        self.b1 = np.zeros((num_experts, hidden_dim))
+        self.W2 = rng.normal(0.0, np.sqrt(1.0 / hidden_dim), size=(num_experts, hidden_dim, out_dim))
+        self.b2 = np.zeros((num_experts, out_dim))
+        self.cache, self.last_load = None, None
+        self._step, self._m, self._v = 0, {}, {}
+
+    def forward(self, x: np.ndarray) -> tuple[np.ndarray, float]:
+        N = x.shape[0]
+        probs = softmax(x @ self.W_gate + self.b_gate, axis=-1)
+        top_idx = np.argpartition(-probs, self.K - 1, axis=1)[:, : self.K]
+        raw_g = np.take_along_axis(probs, top_idx, axis=1)
+        g_sum = np.sum(raw_g, axis=1, keepdims=True) + 1e-12
+        gates = raw_g / g_sum
+
+        f = np.bincount(top_idx.ravel(), minlength=self.E) / (N * self.K)
+        aux_loss = float(self.E * np.sum(f * probs.mean(axis=0)))
+        self.last_load = f
+
+        out = np.zeros((N, self.W2.shape[-1]))
+        expert_cache = {}
+        for e in range(self.E):
+            tok_ids, slot_ids = np.where(top_idx == e)
+            if tok_ids.size == 0:
+                continue
+            xe = x[tok_ids]
+            z1 = xe @ self.W1[e] + self.b1[e]
+            h1 = np.maximum(0.0, z1)
+            ye = h1 @ self.W2[e] + self.b2[e]
+            ge = gates[tok_ids, slot_ids][:, None]
+            np.add.at(out, tok_ids, ge * ye)
+            expert_cache[e] = (tok_ids, slot_ids, xe, z1, h1, ye, ge)
+
+        self.cache = (x, probs, top_idx, g_sum, gates, f, expert_cache)
+        return out, aux_loss
+
+    def backward(self, dout: np.ndarray, aux_weight: float = 0.25) -> tuple[np.ndarray, dict]:
+        x, probs, top_idx, g_sum, gates, f, expert_cache = self.cache
+        N = x.shape[0]
+        dx = np.zeros_like(x)
+        dW1, db1 = np.zeros_like(self.W1), np.zeros_like(self.b1)
+        dW2, db2 = np.zeros_like(self.W2), np.zeros_like(self.b2)
+        dgates = np.zeros_like(gates)
+
+        for e, (tok_ids, slot_ids, xe, z1, h1, ye, ge) in expert_cache.items():
+            dy_tok = dout[tok_ids]
+            dgates[tok_ids, slot_ids] = np.sum(dy_tok * ye, axis=1)
+            dye = dy_tok * ge
+            dW2[e], db2[e] = h1.T @ dye, dye.sum(axis=0)
+            dz1 = (dye @ self.W2[e].T) * (z1 > 0.0)
+            dW1[e], db1[e] = xe.T @ dz1, dz1.sum(axis=0)
+            np.add.at(dx, tok_ids, dz1 @ self.W1[e].T)
+
+        draw_g = (dgates - np.sum(dgates * gates, axis=1, keepdims=True)) / g_sum
+        dprobs = np.zeros_like(probs)
+        np.put_along_axis(dprobs, top_idx, draw_g, axis=1)
+        if aux_weight > 0.0:
+            dprobs += (aux_weight * self.E / N) * f[None, :]
+
+        dlogits = probs * (dprobs - np.sum(dprobs * probs, axis=1, keepdims=True))
+        grads = {
+            "W_gate": x.T @ dlogits, "b_gate": dlogits.sum(axis=0),
+            "W1": dW1, "b1": db1, "W2": dW2, "b2": db2,
+        }
+        return dx + dlogits @ self.W_gate.T, grads
+
+    def step_adam(self, grads: dict, lr: float = 0.025, b1: float = 0.9, b2: float = 0.999) -> None:
+        self._step += 1
+        for k, g in grads.items():
+            p = getattr(self, k)
+            m = b1 * self._m.get(k, np.zeros_like(p)) + (1.0 - b1) * g
+            v = b2 * self._v.get(k, np.zeros_like(p)) + (1.0 - b2) * (g * g)
+            self._m[k], self._v[k] = m, v
+            p -= lr * (m / (1.0 - b1 ** self._step)) / (np.sqrt(v / (1.0 - b2 ** self._step)) + 1e-8)
+
+
+class SelectiveSSM:
+    def __init__(self, d_model: int, d_state: int = 6, out_dim: int = 1, selective: bool = True, seed: int = 7):
+        rng = np.random.default_rng(seed)
+        self.D, self.N, self.selective = d_model, d_state, selective
+        self.A_log = np.log(np.linspace(0.5, 2.0, d_state))
+        self.D_skip = np.zeros(d_model)
+        s = 1.0 / np.sqrt(d_model)
+        self.W_in, self.b_in = rng.normal(0.0, s, size=(d_model, d_model)), np.zeros(d_model)
+        self.W_dt, self.b_dt = rng.normal(0.0, s, size=(d_model, d_model)), np.full(d_model, -3.0)
+        self.W_B, self.b_B = rng.normal(0.0, s, size=(d_model, d_state)), rng.normal(0.0, 0.3, size=d_state)
+        self.W_C, self.b_C = rng.normal(0.0, s, size=(d_model, d_state)), rng.normal(0.0, 0.3, size=d_state)
+        self.W_out, self.b_out = rng.normal(0.0, s, size=(d_model, out_dim)), np.zeros(out_dim)
+        self.cache = None
+        self._step, self._m, self._v = 0, {}, {}
+
+    def forward(self, X: np.ndarray) -> np.ndarray:
+        B_sz, T, D = X.shape
+        A = -np.exp(self.A_log)
+        u = X @ self.W_in + self.b_in
+        if self.selective:
+            dt_pre = X @ self.W_dt + self.b_dt
+            B_proj = X @ self.W_B + self.b_B
+            C_proj = X @ self.W_C + self.b_C
+        else:
+            dt_pre = np.broadcast_to(self.b_dt, (B_sz, T, D)).copy()
+            B_proj = np.broadcast_to(self.b_B, (B_sz, T, self.N)).copy()
+            C_proj = np.broadcast_to(self.b_C, (B_sz, T, self.N)).copy()
+
+        dt = softplus(dt_pre)
+        A_bar = np.exp(dt[..., None] * A[None, None, None, :])
+        B_bar = dt[..., None] * B_proj[:, :, None, :]
+
+        h = np.zeros((B_sz, D, self.N))
+        hs = np.zeros((B_sz, T + 1, D, self.N))
+        y_ssm = np.zeros((B_sz, T, D))
+        for t in range(T):
+            h = A_bar[:, t] * h + B_bar[:, t] * u[:, t, :, None]
+            hs[:, t + 1] = h
+            y_ssm[:, t] = np.sum(h * C_proj[:, t, None, :], axis=-1) + u[:, t] * self.D_skip
+
+        self.cache = (X, A, u, dt_pre, dt, B_proj, C_proj, A_bar, B_bar, hs, y_ssm)
+        return y_ssm @ self.W_out + self.b_out
+
+    def backward(self, dout: np.ndarray) -> tuple[np.ndarray, dict]:
+        X, A, u, dt_pre, dt, B_proj, C_proj, A_bar, B_bar, hs, y_ssm = self.cache
+        B_sz, T, D = X.shape
+        dW_out, db_out = np.einsum("btd,bto->do", y_ssm, dout), dout.sum(axis=(0, 1))
+        dy = dout @ self.W_out.T
+        dD_skip, du = np.sum(dy * u, axis=(0, 1)), dy * self.D_skip[None, None, :]
+        dC_proj, dA_bar, dB_bar = np.zeros_like(C_proj), np.zeros_like(A_bar), np.zeros_like(B_bar)
+
+        dh_next = np.zeros((B_sz, D, self.N))
+        for t in reversed(range(T)):
+            dC_proj[:, t] = np.sum(dy[:, t, :, None] * hs[:, t + 1], axis=1)
+            dh = dy[:, t, :, None] * C_proj[:, t, None, :] + dh_next
+            dA_bar[:, t] = dh * hs[:, t]
+            dB_bar[:, t] = dh * u[:, t, :, None]
+            du[:, t] += np.sum(dh * B_bar[:, t], axis=-1)
+            dh_next = dh * A_bar[:, t]
+
+        dA_term = dA_bar * A_bar
+        dA_log = np.sum(dA_term * dt[..., None] * A[None, None, None, :], axis=(0, 1, 2))
+        ddt = np.sum(dA_term * A[None, None, None, :] + dB_bar * B_proj[:, :, None, :], axis=-1)
+        dB_proj = np.sum(dB_bar * dt[..., None], axis=2)
+        ddt_pre = ddt * sigmoid(dt_pre)
+
+        dW_in, db_in = np.einsum("btd,bte->de", X, du), du.sum(axis=(0, 1))
+        dX = du @ self.W_in.T
+        db_dt, db_B, db_C = ddt_pre.sum(axis=(0, 1)), dB_proj.sum(axis=(0, 1)), dC_proj.sum(axis=(0, 1))
+        if self.selective:
+            dW_dt = np.einsum("btd,bte->de", X, ddt_pre)
+            dW_B = np.einsum("btd,btn->dn", X, dB_proj)
+            dW_C = np.einsum("btd,btn->dn", X, dC_proj)
+            dX += ddt_pre @ self.W_dt.T + dB_proj @ self.W_B.T + dC_proj @ self.W_C.T
+        else:
+            dW_dt, dW_B, dW_C = np.zeros_like(self.W_dt), np.zeros_like(self.W_B), np.zeros_like(self.W_C)
+
+        grads = {
+            "A_log": dA_log, "D_skip": dD_skip, "W_in": dW_in, "b_in": db_in,
+            "W_dt": dW_dt, "b_dt": db_dt, "W_B": dW_B, "b_B": db_B,
+            "W_C": dW_C, "b_C": db_C, "W_out": dW_out, "b_out": db_out,
+        }
+        return dX, grads
+
+    def step_adam(self, grads: dict, lr: float = 0.03, b1: float = 0.9, b2: float = 0.999) -> None:
+        self._step += 1
+        for k, g in grads.items():
+            p = getattr(self, k)
+            m = b1 * self._m.get(k, np.zeros_like(p)) + (1.0 - b1) * g
+            v = b2 * self._v.get(k, np.zeros_like(p)) + (1.0 - b2) * (g * g)
+            self._m[k], self._v[k] = m, v
+            p -= lr * (m / (1.0 - b1 ** self._step)) / (np.sqrt(v / (1.0 - b2 ** self._step)) + 1e-8)
+
+
+def make_regime_dataset(n: int = 640, seed: int = 42):
+    rng = np.random.default_rng(seed)
+    regimes = rng.integers(0, 4, size=n)
+    centers = np.array([[2, 2, 0, 0], [-2, 2, 0, 0], [-2, -2, 0, 0], [2, -2, 0, 0]], dtype=float)
+    X = centers[regimes] + rng.normal(0.0, 0.55, size=(n, 4))
+    W_true = rng.normal(0.0, 1.0, size=(4, 4, 2))
+    Y = np.einsum("ni,nij->nj", X, W_true[regimes])
+    return X, Y
+
+
+def make_copy_batch(B: int, T: int, rng):
+    X = np.zeros((B, T, 3))
+    X[:, :, 0] = rng.normal(0.0, 0.8, size=(B, T))
+    t_mark = rng.integers(0, T - 6, size=B)
+    vals = rng.choice([-1.0, 1.0], size=B)
+    X[np.arange(B), t_mark, 0], X[np.arange(B), t_mark, 1], X[:, -1, 2] = vals, 1.0, 1.0
+    return X, vals, t_mark
+
+
+def render_load_bars(loads: np.ndarray, bar_color: tuple[int, int, int], max_val: float = 0.45) -> np.ndarray:
+    """Render an 8-expert dispatch load bar chart with dashed ideal 12.5% reference line."""
+    H, W = 160, 240
+    img = np.full((H, W, 3), (30, 30, 46), dtype=np.uint8)
+    top, bot, left, right = 16, H - 18, 16, W - 16
+    span = bot - top
+    img[bot, left:right] = (88, 91, 112)
+
+    # Dashed ideal uniform share (1 / E = 12.5%)
+    ideal_y = bot - int(round((1.0 / len(loads)) / max_val * span))
+    for x in range(left, right, 8):
+        img[ideal_y : ideal_y + 2, x : min(x + 4, right)] = (249, 226, 175)
+
+    slot = (right - left) // len(loads)
+    for i, val in enumerate(loads):
+        x1 = left + i * slot + 5
+        x2 = left + (i + 1) * slot - 5
+        bh = int(round(min(val, max_val) / max_val * span))
+        if bh > 0:
+            img[bot - bh : bot, x1:x2] = bar_color
+        else:
+            img[bot - 3 : bot, x1:x2] = (243, 139, 168)  # Red marker for dead expert (0% load)
+    return img
+
+
+def render_gate_timeline(inj: np.ndarray, t_mark: int) -> np.ndarray:
+    """Render Mamba's per-timestep state write strength ||B_bar_t * u_t|| across T steps."""
+    H, W = 160, 264
+    img = np.full((H, W, 3), (30, 30, 46), dtype=np.uint8)
+    top, bot, left, right = 16, H - 18, 12, W - 12
+    span = bot - top
+    img[bot, left:right] = (88, 91, 112)
+    hi = max(float(inj.max()), 1e-6)
+    slot = (right - left) // len(inj)
+    for t, val in enumerate(inj):
+        x1 = left + t * slot + 2
+        x2 = left + (t + 1) * slot - 2
+        bh = max(2, int(round((val / hi) * span)))
+        color = (249, 226, 175) if t == t_mark else (116, 199, 236)
+        img[bot - bh : bot, x1:x2] = color
+    return img`;
+
+export const sparseMoeMainCode = `import numpy as np
+from moe_mamba import SparseMoE, make_regime_dataset, render_load_bars
+
+X, Y = make_regime_dataset(n=640, seed=42)
+
+print("Sparse Top-2 of 8 MoE (75% active expert FLOPs saved per token):\\n")
+print(f"{'Configuration':<28} | {'MSE':>7} | {'Active':>6} | {'Max Load':>8} | Per-Expert Load (%)")
+print("-" * 92)
+
+results = []
+for label, aux_w, color in [
+    ("No Balance  (aux_w = 0.00)", 0.00, (243, 139, 168)),
+    ("Balanced    (aux_w = 0.25)", 0.25, (166, 227, 161)),
+]:
+    moe = SparseMoE(in_dim=4, hidden_dim=16, out_dim=2, num_experts=8, top_k=2, seed=11)
+    moe.b_gate[:2] = [2.2, 2.0]  # Mild initial skew exposes collapse without aux loss
+    for _ in range(300):
+        pred, _ = moe.forward(X)
+        diff = pred - Y
+        mse = float(np.mean(diff ** 2))
+        _, g = moe.backward((2.0 / diff.size) * diff, aux_weight=aux_w)
+        moe.step_adam(g, lr=0.025)
+    active = int(np.sum(moe.last_load > 0.02))
+    loads_str = " ".join(f"{v * 100:4.1f}" for v in moe.last_load)
+    print(f"{label:<28} | {mse:>7.4f} | {active:>4}/8 | {moe.last_load.max() * 100:>7.1f}% | [{loads_str}]")
+    results.append((label, moe.last_load.copy(), color))
+
+for label, loads, color in results:
+    show_image(render_load_bars(loads, color), label)
+
+print("\\nYellow dashed line = ideal 12.5% share per expert; red floor ticks = dead experts (0% load).")`;
+
+export const mambaVsLtiMainCode = `import numpy as np
+from moe_mamba import SelectiveSSM, make_copy_batch, render_gate_timeline
+
+# Part 1: Gu & Dao's Selective Copying benchmark (T=24, signal hidden in noisy distractors)
+T = 24
+X_te, y_te, tm_te = make_copy_batch(256, T, np.random.default_rng(99))
+
+print("Part 1: Selective Copying (T=24) — Fixed LTI SSM (S4-style) vs. Mamba Selective SSM (S6):\\n")
+print(f"{'Model':<26} | {'Test MSE':>9} | {'Recall Acc':>10} | {'SAVE / Noise Gate':>17}")
+print("-" * 70)
+
+for label, is_sel in [("Fixed LTI SSM (S4-style)", False), ("Mamba Selective SSM (S6)", True)]:
+    ssm = SelectiveSSM(d_model=3, d_state=6, out_dim=1, selective=is_sel, seed=7)
+    b_rng = np.random.default_rng(11)
+    for _ in range(260):
+        xb, yb, _ = make_copy_batch(64, T, b_rng)
+        preds = ssm.forward(xb)
+        dout = np.zeros_like(preds)
+        dout[:, -1, 0] = (2.0 / len(yb)) * (preds[:, -1, 0] - yb)
+        _, g = ssm.backward(dout)
+        ssm.step_adam(g, lr=0.03)
+
+    out = ssm.forward(X_te)[:, -1, 0]
+    mse = float(np.mean((out - y_te) ** 2))
+    acc = float(np.mean(np.sign(out) == y_te) * 100.0)
+    _, _, u, _, _, _, _, _, B_bar, _, _ = ssm.cache
+    inj = np.linalg.norm(B_bar * u[..., None], axis=(2, 3))
+    mask = np.ones((len(tm_te), T), dtype=bool)
+    mask[np.arange(len(tm_te)), tm_te], mask[:, -1] = False, False
+    ratio = float(np.mean(inj[np.arange(len(tm_te)), tm_te]) / (np.mean(inj[mask]) + 1e-12))
+    print(f"{label:<26} | {mse:>9.5f} | {acc:>9.1f}% | {ratio:>16.1f}x")
+    if is_sel:
+        show_image(render_gate_timeline(inj[0], int(tm_te[0])), f"Mamba Write Gate (SAVE at t={tm_te[0]})")
+
+# Part 2: Sequence-length scaling comparison (Self-Attention O(T^2 d) vs. Mamba O(T d N))
+d, N_state = 1024, 16
+print(f"\\nPart 2: Scaling Cost as Context Length T Grows (d={d}, state N={N_state}):\\n")
+print(f"{'Context T':>10} | {'Attention (T^2 * d)':>20} | {'Mamba (T * d * N)':>18} | {'Speedup':>9}")
+print("-" * 65)
+for seq_len in (64, 512, 4096, 32768):
+    attn_ops = seq_len * seq_len * d
+    mamba_ops = seq_len * d * N_state
+    print(f"{seq_len:>10,} | {attn_ops:>20,} | {mamba_ops:>18,} | {attn_ops / mamba_ops:>8.1f}x")
+
+print("\\nGold spike below = Mamba opening its input gate right on the SAVE token while silencing noise.")`;
+
+export const gradCheckMainCode = `import numpy as np
+from moe_mamba import SelectiveSSM, SparseMoE
+
+
+def numerical_grad(fn, arr: np.ndarray, eps: float = 1e-6) -> np.ndarray:
+    grad = np.zeros_like(arr)
+    for idx in np.ndindex(arr.shape):
+        orig = arr[idx]
+        arr[idx] = orig + eps
+        loss_plus = fn()
+        arr[idx] = orig - eps
+        loss_minus = fn()
+        arr[idx] = orig
+        grad[idx] = (loss_plus - loss_minus) / (2.0 * eps)
+    return grad
+
+
+rng = np.random.default_rng(7)
+
+# 1. Finite-difference check for SparseMoE (including Switch load-balancing loss)
+moe = SparseMoE(in_dim=4, hidden_dim=5, out_dim=3, num_experts=4, top_k=2, seed=3)
+X_m, up_m = rng.normal(size=(6, 4)), rng.normal(size=(6, 3))
+moe.forward(X_m)
+dX_m, g_m = moe.backward(up_m, aux_weight=0.1)
+
+print("Finite-Difference Backprop Verification (Sparse Top-K MoE):\\n")
+moe_max = 0.0
+for key, ana, tgt in [("X", dX_m, X_m), *((k, g, getattr(moe, k)) for k, g in g_m.items())]:
+    err = float(np.max(np.abs(ana - numerical_grad(lambda: float(np.sum(moe.forward(X_m)[0] * up_m) + 0.1 * moe.forward(X_m)[1]), tgt))))
+    moe_max = max(moe_max, err)
+    expr = f"|d({key})_analytic - numeric|"
+    print(f"  max {expr:<34} = {err:.2e}")
+print(f"  MoE Status: {'PASS' if moe_max < 1e-7 else 'FAIL'} (max = {moe_max:.2e})")
+
+# 2. Finite-difference BPTT check for Mamba SelectiveSSM
+ssm = SelectiveSSM(d_model=4, d_state=3, out_dim=2, selective=True, seed=3)
+X_s, up_s = rng.normal(size=(2, 5, 4)), rng.normal(size=(2, 5, 2))
+ssm.forward(X_s)
+dX_s, g_s = ssm.backward(up_s)
+
+print("\\nFinite-Difference BPTT Verification (Mamba Selective SSM):\\n")
+ssm_max = 0.0
+for key, ana, tgt in [("X", dX_s, X_s), *((k, g, getattr(ssm, k)) for k, g in g_s.items())]:
+    err = float(np.max(np.abs(ana - numerical_grad(lambda: float(np.sum(ssm.forward(X_s) * up_s)), tgt))))
+    ssm_max = max(ssm_max, err)
+    expr = f"|d({key})_analytic - numeric|"
+    print(f"  max {expr:<34} = {err:.2e}")
+print(f"  SSM Status: {'PASS' if ssm_max < 1e-7 else 'FAIL'} (max = {ssm_max:.2e})")`;
+
+<PythonRunner
+  title="moe_mamba"
+  entrypoint="main.py"
+  packages={["numpy"]}
+  files={[
+    { name: "main.py", code: sparseMoeMainCode },
+    { name: "moe_mamba.py", code: moeMambaModuleCode },
+  ]}
+  presets={[
+    { label: "Sparse MoE Routing", code: sparseMoeMainCode },
+    { label: "Mamba vs LTI SSM", code: mambaVsLtiMainCode },
+    { label: "Grad Check", code: gradCheckMainCode },
+  ]}
+/>

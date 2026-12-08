@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="415" viewBox="0 0 780 415">
+  <defs>
+    <style>
+      .title { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .banner { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.8px; font-weight: 700; fill: #92400e; }
+      .box-txt { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #ffffff; }
+      .box-sub { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 9px; font-weight: 600; fill: #e0e7ff; }
+      .math { font-family: 'DejaVu Serif', Georgia, serif; font-size: 13px; font-style: italic; font-weight: 700; fill: #0f172a; }
+      .op { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 14px; font-weight: 700; fill: #0f172a; }
+      .amber-txt { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10px; font-weight: 700; fill: #92400e; }
+      .sub-lbl { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 9.8px; font-weight: 700; fill: #475569; }
+      .pill-green { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 9.8px; font-weight: 700; fill: #047857; }
+      .pill-indigo { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 9.8px; font-weight: 700; fill: #3730a3; }
+      .legend { font-family: 'Inter', 'DejaVu Sans', Arial, sans-serif; font-size: 10.2px; fill: #475569; }
+    </style>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#4f46e5"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#0d9488"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas background -->
+  <rect x="0" y="0" width="780" height="415" fill="#ffffff"/>
+
+  <!-- Main Title -->
+  <text x="390" y="28" text-anchor="middle" class="title">Mamba Selective State Space Model (S6, 2023) — Input-Dependent Recurrence</text>
+
+  <!-- Outer Cell Frame -->
+  <rect x="104" y="44" width="572" height="296" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.7"/>
+
+  <!-- Top Highway Banner -->
+  <rect x="150" y="54" width="480" height="25" rx="12.5" fill="#fef3c7" stroke="#fcd34d" stroke-width="1.1"/>
+  <text x="390" y="70" text-anchor="middle" class="banner">
+    Linear State Highway:  h<tspan dy="2" font-size="8.5">t</tspan><tspan dy="-2" dx="2">= exp(Δ</tspan><tspan dy="2" font-size="8.5">t</tspan><tspan dy="-2" dx="1.5">A) ⊙ h</tspan><tspan dy="2" font-size="8.5">t−1</tspan><tspan dy="-2" dx="2">+ (Δ</tspan><tspan dy="2" font-size="8.5">t</tspan><tspan dy="-2" dx="1.5">B</tspan><tspan dy="2" font-size="8.5">t</tspan><tspan dy="-2">) ⊙ u</tspan><tspan dy="2" font-size="8.5">t</tspan>
+  </text>
+
+  <!-- ==================== TOP LINEAR STATE HIGHWAY (h_{t-1} -> h_t) ==================== -->
+  <rect x="20" y="96" width="64" height="32" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+  <text x="52" y="117" text-anchor="middle" class="math" fill="#6d28d9">h<tspan dy="3" font-size="9.5">t−1</tspan></text>
+
+  <!-- h_{t-1} -> (x) -> (+) -> h_t -->
+  <line x1="84" y1="112" x2="294" y2="112" stroke="#d97706" stroke-width="2.6" marker-end="url(#arr-amber)"/>
+  <line x1="328" y1="112" x2="458" y2="112" stroke="#d97706" stroke-width="2.6" marker-end="url(#arr-amber)"/>
+  <line x1="492" y1="112" x2="688" y2="112" stroke="#d97706" stroke-width="2.6" marker-end="url(#arr-amber)"/>
+
+  <!-- Output h_t -->
+  <rect x="694" y="96" width="64" height="32" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+  <text x="726" y="117" text-anchor="middle" class="math" fill="#047857">h<tspan dy="3" font-size="9.5">t</tspan></text>
+
+  <!-- Multiply node: A_bar_t * h_{t-1} -->
+  <circle cx="312" cy="112" r="14" fill="#fffbeb" stroke="#d97706" stroke-width="2.2"/>
+  <text x="312" y="117" text-anchor="middle" class="op" fill="#b45309">×</text>
+
+  <!-- Add node: ... + B_bar_t * u_t -->
+  <circle cx="476" cy="112" r="14" fill="#fffbeb" stroke="#d97706" stroke-width="2.2"/>
+  <text x="476" y="118" text-anchor="middle" class="op" fill="#b45309">+</text>
+
+  <!-- Learned negative diagonal A pill entering Discretizer -->
+  <rect x="130" y="148" width="96" height="28" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.4"/>
+  <text x="178" y="166" text-anchor="middle" class="sub-lbl" fill="#b91c1c">A = −exp(A<tspan dy="2" font-size="7.5">log</tspan><tspan dy="-2">)</tspan></text>
+  <line x1="226" y1="162" x2="256" y2="162" stroke="#d97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+
+  <!-- ZOH Discretizer Pill for A_bar -->
+  <rect x="260" y="146" width="104" height="32" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+  <text x="312" y="166" text-anchor="middle" class="amber-txt">Ā<tspan dy="2" font-size="7.5">t</tspan><tspan dy="-2" dx="1.5">= exp(Δ</tspan><tspan dy="2" font-size="7.5">t</tspan><tspan dy="-2" dx="1">A)</tspan></text>
+  <line x1="312" y1="146" x2="312" y2="128" stroke="#d97706" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+
+  <!-- Multiply node for B_bar_t * u_t = (dt * B_t) * u_t -->
+  <circle cx="476" cy="166" r="14" fill="#ffffff" stroke="#7c3aed" stroke-width="2"/>
+  <text x="476" y="171" text-anchor="middle" class="op" fill="#6d28d9">×</text>
+  <line x1="476" y1="152" x2="476" y2="128" stroke="#d97706" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+  <text x="514" y="145" text-anchor="middle" class="sub-lbl" fill="#6d28d9">Δ<tspan dy="2" font-size="7.5">t</tspan><tspan dy="-2">B</tspan><tspan dy="2" font-size="7.5">t</tspan><tspan dy="-2"> ⊙ u</tspan><tspan dy="2" font-size="7.5">t</tspan></text>
+
+  <!-- Readout multiply node: C_t * h_t -> y_t -->
+  <circle cx="596" cy="112" r="4" fill="#059669"/>
+  <line x1="596" y1="116" x2="596" y2="162" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+  <circle cx="596" cy="180" r="14" fill="#ffffff" stroke="#0d9488" stroke-width="2.2"/>
+  <text x="596" y="185" text-anchor="middle" class="op" fill="#0f766e">×</text>
+
+  <!-- Output y_t -->
+  <line x1="610" y1="180" x2="688" y2="180" stroke="#059669" stroke-width="2.2" marker-end="url(#arr-green)"/>
+  <rect x="694" y="164" width="64" height="32" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+  <text x="726" y="185" text-anchor="middle" class="math" fill="#047857">y<tspan dy="3" font-size="9.5">t</tspan></text>
+
+  <!-- ==================== SELECTION PROJECTIONS (INPUT-DEPENDENT!) ==================== -->
+  <!-- 1. Step-size Delta_t (Indigo) -->
+  <rect x="260" y="218" width="104" height="38" rx="8" fill="#4f46e5" stroke="#3730a3" stroke-width="1.4"/>
+  <text x="312" y="235" text-anchor="middle" class="box-txt">Δ<tspan dy="2" font-size="8">t</tspan><tspan dy="-2" dx="2">(Step Size)</tspan></text>
+  <text x="312" y="249" text-anchor="middle" class="box-sub">softplus(W<tspan dy="1.5" font-size="7">Δ</tspan><tspan dy="-1.5" dx="1">x</tspan><tspan dy="1.5" font-size="7">t</tspan><tspan dy="-1.5">)</tspan></text>
+  <!-- Delta_t -> A_bar AND upper branch across to B_bar multiply -->
+  <line x1="312" y1="218" x2="312" y2="182" stroke="#4f46e5" stroke-width="2" marker-end="url(#arr-indigo)"/>
+  <circle cx="312" cy="191" r="3.5" fill="#4f46e5"/>
+  <path d="M 312 191 L 432 191 Q 440 191 440 183 L 440 172 Q 440 164 448 164 L 460 164" fill="none" stroke="#4f46e5" stroke-width="1.8" marker-end="url(#arr-indigo)"/>
+
+  <!-- 2. Input projection u_t (Blue) -->
+  <rect x="132" y="218" width="96" height="38" rx="8" fill="#2563eb" stroke="#1d4ed8" stroke-width="1.4"/>
+  <text x="180" y="235" text-anchor="middle" class="box-txt">u<tspan dy="2" font-size="8">t</tspan><tspan dy="-2" dx="2">(Signal)</tspan></text>
+  <text x="180" y="249" text-anchor="middle" class="box-sub">W<tspan dy="1.5" font-size="7">in</tspan><tspan dy="-1.5" dx="1">x</tspan><tspan dy="1.5" font-size="7">t</tspan></text>
+  <!-- u_t dashed route separated cleanly at y=205 -->
+  <path d="M 180 218 L 180 209 Q 180 204 188 204 L 446 204 Q 454 204 454 196 L 454 176 Q 454 171 459 171 L 462 171" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-dasharray="4 3"/>
+
+  <!-- 3. Write Gate B_t (Purple) -->
+  <rect x="424" y="218" width="104" height="38" rx="8" fill="#7c3aed" stroke="#6d28d9" stroke-width="1.4"/>
+  <text x="476" y="235" text-anchor="middle" class="box-txt">B<tspan dy="2" font-size="8">t</tspan><tspan dy="-2" dx="2">(Write)</tspan></text>
+  <text x="476" y="249" text-anchor="middle" class="box-sub">W<tspan dy="1.5" font-size="7">B</tspan><tspan dy="-1.5" dx="1">x</tspan><tspan dy="1.5" font-size="7">t</tspan></text>
+  <line x1="476" y1="218" x2="476" y2="182" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr-purple)"/>
+
+  <!-- 4. Read Gate C_t (Teal) -->
+  <rect x="546" y="218" width="100" height="38" rx="8" fill="#0d9488" stroke="#0f766e" stroke-width="1.4"/>
+  <text x="596" y="235" text-anchor="middle" class="box-txt">C<tspan dy="2" font-size="8">t</tspan><tspan dy="-2" dx="2">(Read)</tspan></text>
+  <text x="596" y="249" text-anchor="middle" class="box-sub">W<tspan dy="1.5" font-size="7">C</tspan><tspan dy="-1.5" dx="1">x</tspan><tspan dy="1.5" font-size="7">t</tspan></text>
+  <line x1="596" y1="218" x2="596" y2="196" stroke="#0d9488" stroke-width="2" marker-end="url(#arr-teal)"/>
+
+  <!-- ==================== INPUT x_t BUS ALONG BOTTOM ==================== -->
+  <rect x="20" y="266" width="64" height="32" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+  <text x="52" y="287" text-anchor="middle" class="math" fill="#1d4ed8">x<tspan dy="3" font-size="9.5">t</tspan></text>
+
+  <path d="M 84 282 L 588 282 Q 596 282 596 274 L 596 258" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <line x1="180" y1="282" x2="180" y2="258" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <line x1="312" y1="282" x2="312" y2="258" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <line x1="476" y1="282" x2="476" y2="258" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <circle cx="180" cy="282" r="3.5" fill="#2563eb"/>
+  <circle cx="312" cy="282" r="3.5" fill="#2563eb"/>
+  <circle cx="476" cy="282" r="3.5" fill="#2563eb"/>
+
+  <!-- ==================== SELECTION INTUITION CALLOUT PILLS ==================== -->
+  <rect x="122" y="300" width="260" height="28" rx="9" fill="#ecfdf5" stroke="#10b981" stroke-width="1.2"/>
+  <text x="252" y="318" text-anchor="middle" class="pill-green">Small Δ<tspan dy="1.5" font-size="7.5">t</tspan><tspan dy="-1.5" dx="2">⇒ Ā</tspan><tspan dy="1.5" font-size="7.5">t</tspan><tspan dy="-1.5" dx="2">≈ 1 (ignore noise, lock h</tspan><tspan dy="1.5" font-size="7.5">t−1</tspan><tspan dy="-1.5">)</tspan></text>
+
+  <rect x="396" y="300" width="262" height="28" rx="9" fill="#eef2ff" stroke="#6366f1" stroke-width="1.2"/>
+  <text x="527" y="318" text-anchor="middle" class="pill-indigo">Large Δ<tspan dy="1.5" font-size="7.5">t</tspan><tspan dy="-1.5" dx="2">⇒ Ā</tspan><tspan dy="1.5" font-size="7.5">t</tspan><tspan dy="-1.5" dx="2">→ 0 (reset &amp; write new x</tspan><tspan dy="1.5" font-size="7.5">t</tspan><tspan dy="-1.5">)</tspan></text>
+
+  <!-- ==================== FOOTER LEGEND ==================== -->
+  <line x1="120" y1="378" x2="148" y2="378" stroke="#d97706" stroke-width="2.6" marker-end="url(#arr-amber)"/>
+  <text x="156" y="382" class="legend">O(T) parallel-scan state highway</text>
+
+  <rect x="360" y="371" width="16" height="13" rx="3.5" fill="#4f46e5"/>
+  <text x="382" y="382" class="legend">Input-selective gates (Δ<tspan dy="1.5" font-size="7.5">t</tspan><tspan dy="-1.5">, B</tspan><tspan dy="1.5" font-size="7.5">t</tspan><tspan dy="-1.5">, C</tspan><tspan dy="1.5" font-size="7.5">t</tspan><tspan dy="-1.5">)</tspan></text>
+
+  <rect x="546" y="371" width="16" height="13" rx="3.5" fill="#059669"/>
+  <text x="568" y="382" class="legend">O(1) inference memory</text>
+</svg>
