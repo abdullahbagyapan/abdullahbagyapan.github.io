@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('/fonts/GeistMono-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --color-background: #1e1e2e;
+  --color-foreground: #cdd6f4;
+  --color-primary: #a6e3a1;
+
+  --font-mono: 'JetBrains Mono', 'Geist Mono', monospace;
+}
+
+:root[data-theme="dark"] {
+  --matrix-scanline: rgba(166, 227, 161, 0.035);
+  --matrix-glow: 0 0 10px rgba(166, 227, 161, 0.35);
+}
+
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+::-webkit-scrollbar {
+  display: none;
+}
+
+html,
+body {
+  overflow: hidden;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100vh;
+  max-height: 100dvh;
+}
+
+body {
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+  font-family: var(--font-mono);
+}
+
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 50;
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--matrix-scanline) 0px,
+    var(--matrix-scanline) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+}
+
+@media (max-width: 767px), (hover: none) and (pointer: coarse) {
+  body::after {
+    display: none;
+  }
+}
